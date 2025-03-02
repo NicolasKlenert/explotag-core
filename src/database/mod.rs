@@ -157,6 +157,10 @@ impl Database {
             (),
         )?;
 
+        // we want to save key->value pairs (of different types) and delete everything else
+        // each type of key->value pair gets its own table. For now we have: times, strings, scores
+        // every key has a string representation and belongs to one specific type
+
         // basically the entity names
         conn.execute(
             "CREATE TABLE label (
@@ -295,26 +299,23 @@ impl Database {
                     .unwrap();
 
                 let mut rows = stmt
-                    .query((filehash,))
+                    .query_map((filehash,), |row| row.get::<_, String>("path"))
                     .expect("Error in file method of database");
 
                 // iterator through the rows, ignoring erros (for now)
-                while let Ok(Some(row)) = rows.next() {
-                    let row_path = row
-                        .get_ref_unwrap("path")
-                        .as_str()
-                        .expect("path is not a string");
+                while let Some(Ok(row)) = rows.next() {
                     // save the first path, so we are able to check file content later on
                     if first_path.is_none() {
-                        first_path = Some(row_path);
+                        first_path = Some(row.clone());
                     }
-                    if row_path == path.as_os_str() {
+                    if row.as_str() == path.as_os_str() {
                         // we return, as file already exists
                         return Ok(());
                     }
                 }
             }
-            if first_path.is_some_and(|p| !same_content(Path::new(p), path)) {
+            // TODO: for now we assume the files to be the same if some error hapens. This can be seen as a bug!
+            if first_path.is_some_and(|p| !same_content(Path::new(&p), path).unwrap_or(true)) {
                 // ERROR: different file content but same hash!
                 log::error!("DIFFERENT FILES BUT SAME HASH!");
                 return Err("HASH CONFLICT".into());
