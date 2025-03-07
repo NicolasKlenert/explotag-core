@@ -9,6 +9,7 @@ use std::{
 };
 
 use file::{FileHash, FileId};
+use tag::{Payload, PayloadType, TagId};
 // use log::kv::ToValue;
 use rusqlite::{Connection, OptionalExtension};
 
@@ -125,7 +126,19 @@ impl Database {
         }
     }
 
-    pub fn create_tag(&self, name: String, payload_type: u8) {}
+    pub fn create_tag(&self, name: String, payload_type: PayloadType) -> TagId {
+        self.conn
+            .prepare("INSERT INTO tag (name, type) VALUES (?1, ?2)")
+            .unwrap()
+            .insert((name, payload_type))
+            .expect("Error in create_tag")
+            .into()
+    }
+
+    pub fn add_tag(&self, file: FileId, tag: TagId, payload: Payload) {
+        //TODO: payload can be an enum like PayloadType (but with actual payload) OR it could be just bytes...
+        // at some point we probably want to act on generic Payloads, so an enum makes probably sense...
+    }
 
     fn get_fileid(&self, filehash: FileHash) -> Option<FileId> {
         // debug
