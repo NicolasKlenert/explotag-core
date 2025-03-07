@@ -46,12 +46,6 @@ impl From<&PayloadType> for rusqlite::types::Value {
     }
 }
 
-// impl From<&PayloadType> for rusqlite::types::ValueRef<'_> {
-//     fn from(value: &PayloadType) -> Self {
-//         Self::Blob(&value.hash.to_be_bytes().to_vec())
-//     }
-// }
-
 impl From<PayloadType> for ToSqlOutput<'_> {
     fn from(value: PayloadType) -> Self {
         ToSqlOutput::Owned(value.into())
