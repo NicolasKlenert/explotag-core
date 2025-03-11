@@ -11,6 +11,10 @@ pub trait FromRaw: Sized {
     fn from_raw(blob: &[u8]) -> Result<Self, Self::Err>;
 }
 
+pub trait ToRaw: Sized {
+    fn to_raw(&self) -> Vec<u8>;
+}
+
 #[derive(Debug, Copy, Clone)]
 pub enum PayloadType {
     None,
@@ -79,6 +83,46 @@ impl Payload {
 
     pub fn from_blob(payload_type: PayloadType, blob: &[u8]) -> Result<Self, ()> {
         payload_type.with_raw(blob)
+    }
+
+    pub fn to_blob(&self) -> Vec<u8>{
+        match self {
+            Payload::None => Vec::new(),
+            Payload::Score(score) => score.to_raw(),
+            Payload::Date(date) => date.to_raw(),
+            Payload::Time(time) => time.to_raw(),
+            Payload::DateTime(datetime) => datetime.to_raw(),
+        }
+    }
+}
+
+impl ToSql for Payload {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::from(self))
+    }
+}
+
+impl From<Payload> for rusqlite::types::Value {
+    fn from(value: Payload) -> Self {
+        Self::Blob(value.to_blob())
+    }
+}
+
+impl From<&Payload> for rusqlite::types::Value {
+    fn from(value: &Payload) -> Self {
+        Self::Blob(value.to_blob())
+    }
+}
+
+impl From<Payload> for ToSqlOutput<'_> {
+    fn from(value: Payload) -> Self {
+        ToSqlOutput::Owned(value.into())
+    }
+}
+
+impl From<&Payload> for ToSqlOutput<'_> {
+    fn from(value: &Payload) -> Self {
+        ToSqlOutput::Owned(value.into())
     }
 }
 

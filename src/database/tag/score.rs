@@ -1,8 +1,11 @@
 use std::str::FromStr;
 
 use super::FromRaw;
+use super::ToRaw;
 
-pub struct Score {}
+pub struct Score {
+    score: u16,
+}
 
 impl FromStr for Score {
     type Err = ();
@@ -15,11 +18,17 @@ impl FromStr for Score {
 impl FromRaw for Score {
     type Err = ();
     fn from_raw(blob: &[u8]) -> Result<Self, Self::Err> {
-        if blob.len() != 4usize {
+        if blob.len() != 2usize {
             Err(())
         } else {
             todo!()
         }
+    }
+}
+
+impl ToRaw for Score {
+    fn to_raw(&self) -> Vec<u8> {
+        todo!()
     }
 }
 
@@ -42,6 +51,11 @@ impl FromRaw for Date {
         }
     }
 }
+impl ToRaw for Date {
+    fn to_raw(&self) -> Vec<u8> {
+        todo!()
+    }
+}
 pub struct Time {}
 impl FromStr for Time {
     type Err = ();
@@ -60,6 +74,11 @@ impl FromRaw for Time {
         }
     }
 }
+impl ToRaw for Time {
+    fn to_raw(&self) -> Vec<u8> {
+        todo!()
+    }
+}
 pub struct DateTime {}
 impl FromStr for DateTime {
     type Err = ();
@@ -76,5 +95,10 @@ impl FromRaw for DateTime {
         } else {
             todo!()
         }
+    }
+}
+impl ToRaw for DateTime {
+    fn to_raw(&self) -> Vec<u8> {
+        todo!()
     }
 }

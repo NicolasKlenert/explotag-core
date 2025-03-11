@@ -1,5 +1,6 @@
 mod file;
 mod tag;
+mod query;
 
 // Because creating own database is a lot of work, we use surrealDB for now!
 
@@ -40,16 +41,6 @@ fn same_filesystem<P: AsRef<Path>>(path1: P, path2: P) -> std::io::Result<bool> 
     let num1 = device_num(path1)?;
     let num2 = device_num(path2)?;
     Ok(num1 == num2)
-}
-
-pub struct DBFile {
-    id: i32,
-    hash: FileHash,
-}
-
-pub struct DBFilePath {
-    fileid: i32,
-    path: PathBuf,
 }
 
 impl Database {
@@ -136,20 +127,33 @@ impl Database {
     }
 
     pub fn add_tag(&self, file: FileId, tag: TagId, payload: Payload) {
-        //TODO: payload can be an enum like PayloadType (but with actual payload) OR it could be just bytes...
-        // at some point we probably want to act on generic Payloads, so an enum makes probably sense...
+        self.conn.prepare("INSERT INTO filetag (fileid, tagid, payload) VALUES (?1, ?2, ?3)")
+        .unwrap()
+        .insert((file, tag, payload))
+        .expect("Error in add_tag");
+    }
+
+    /**
+     * Simple Dummy Query for now
+    */
+    pub fn query(&self, tags: Vec<TagId>) -> Vec<FileId>{
+        // dynamically prepared statement
+        let vars = Self::repeat_vars(tags.len());
+        let sql = format!("SELECT fileid FROM filetag WHERE tagid IN ({}) GROUP BY fileid HAVING COUNT(DISTINCT tagid) = {} AND COUNT(*) = {}", vars, tags.len(), tags.len());
+        self.conn.prepare(&sql).unwrap()
+            .query_map(rusqlite::params_from_iter(tags), |row| row.get::<_,FileId>("fileid"))
+            .expect("Error in query")
+            .map(|res| res.unwrap()).collect()
+    }
+
+    fn repeat_vars(count: usize) -> String {
+        assert_ne!(count, 0);
+        let mut s = "?,".repeat(count);
+        s.pop();
+        s
     }
 
     fn get_fileid(&self, filehash: FileHash) -> Option<FileId> {
-        // debug
-        // println!(
-        //     "{:?}",
-        //     self.conn
-        //         .prepare("SELECT EXISTS(SELECT 1 FROM file WHERE hash=?1)")
-        //         .unwrap()
-        //         .query_row((filehash,), |row| )
-        // );
-
         self.conn
             .prepare("SELECT id FROM file WHERE hash=?1")
             .unwrap()
@@ -246,6 +250,16 @@ impl Database {
 mod tests {
     use super::*;
     use std::{fs::File, io::Write};
+
+    #[test]
+    fn database_create_tags() {
+        let db = Database::dummy().expect("Error while creating DB");
+        let fileid = db.insert_fileid(FileHash::from_raw(0u128));
+        let tagid = db.create_tag("Tag1".to_owned(), PayloadType::None);
+        db.add_tag(fileid, tagid, Payload::None);
+        //TODO: query all filed with tag of tagid
+        assert_eq!(db.query(vec![tagid]), vec![fileid]);
+    }
 
     #[test]
     fn database_fileids() {
