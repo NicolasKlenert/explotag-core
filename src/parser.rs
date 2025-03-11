@@ -3,7 +3,7 @@
 use std::{iter::Peekable, str::Chars};
 
 use crate::{
-    query::Query,
+    // query::Query,
     tag::{database::TagDatabase, tagvalue::CompactTime},
 };
 
@@ -297,9 +297,9 @@ pub struct Parser {
 
 impl Parser {
     // PERF: We only need the mapping of String -> Id of the TagDatabase and only for reads
-    pub fn parse(&mut self, query: String, tagdb: &TagDatabase) -> Query {
-        unimplemented!();
-    }
+    // pub fn parse(&mut self, query: String, tagdb: &TagDatabase) -> Query {
+    //     unimplemented!();
+    // }
 }
 
 #[cfg(test)]

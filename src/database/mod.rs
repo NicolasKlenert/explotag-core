@@ -1,6 +1,6 @@
 mod file;
-mod tag;
 mod query;
+mod tag;
 
 // Because creating own database is a lot of work, we use surrealDB for now!
 
@@ -127,23 +127,29 @@ impl Database {
     }
 
     pub fn add_tag(&self, file: FileId, tag: TagId, payload: Payload) {
-        self.conn.prepare("INSERT INTO filetag (fileid, tagid, payload) VALUES (?1, ?2, ?3)")
-        .unwrap()
-        .insert((file, tag, payload))
-        .expect("Error in add_tag");
+        self.conn
+            .prepare("INSERT INTO filetag (fileid, tagid, payload) VALUES (?1, ?2, ?3)")
+            .unwrap()
+            .insert((file, tag, payload))
+            .expect("Error in add_tag");
     }
 
     /**
      * Simple Dummy Query for now
-    */
-    pub fn query(&self, tags: Vec<TagId>) -> Vec<FileId>{
+     */
+    pub fn query(&self, tags: Vec<TagId>) -> Vec<FileId> {
         // dynamically prepared statement
         let vars = Self::repeat_vars(tags.len());
         let sql = format!("SELECT fileid FROM filetag WHERE tagid IN ({}) GROUP BY fileid HAVING COUNT(DISTINCT tagid) = {} AND COUNT(*) = {}", vars, tags.len(), tags.len());
-        self.conn.prepare(&sql).unwrap()
-            .query_map(rusqlite::params_from_iter(tags), |row| row.get::<_,FileId>("fileid"))
+        self.conn
+            .prepare(&sql)
+            .unwrap()
+            .query_map(rusqlite::params_from_iter(tags), |row| {
+                row.get::<_, FileId>("fileid")
+            })
             .expect("Error in query")
-            .map(|res| res.unwrap()).collect()
+            .map(|res| res.unwrap())
+            .collect()
     }
 
     fn repeat_vars(count: usize) -> String {
@@ -248,6 +254,8 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
+    use crate::database::tag::score::NoPayload;
+
     use super::*;
     use std::{fs::File, io::Write};
 
@@ -256,7 +264,7 @@ mod tests {
         let db = Database::dummy().expect("Error while creating DB");
         let fileid = db.insert_fileid(FileHash::from_raw(0u128));
         let tagid = db.create_tag("Tag1".to_owned(), PayloadType::None);
-        db.add_tag(fileid, tagid, Payload::None);
+        db.add_tag(fileid, tagid, Payload::None(NoPayload::new()));
         //TODO: query all filed with tag of tagid
         assert_eq!(db.query(vec![tagid]), vec![fileid]);
     }

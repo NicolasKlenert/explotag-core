@@ -13,7 +13,6 @@ use xxhash_rust::xxh3::Xxh3;
 pub mod database;
 mod list;
 mod parser;
-mod query;
 mod tag;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

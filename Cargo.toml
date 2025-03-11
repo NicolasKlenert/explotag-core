@@ -19,6 +19,8 @@ walkdir = "2"
 base64 = "0.22"                                                     # encoding/decoding ids
 winapi-util = "0.1"                                                 # safe winapi
 figment = { version = "0.10" }                                      # configuration
+skillratings = "0.27"                                               # for score
+bytemuck = { version = "1.22", features = ["derive"] }              # decode/encode tags
 
 [dev-dependencies]
 tempfile = "3.17" # create temp file and directories

@@ -1,8 +1,10 @@
 use std::str::FromStr;
 
 use super::FromRaw;
-use super::ToRaw;
+use bytemuck::{AnyBitPattern, NoUninit};
 
+#[derive(NoUninit, AnyBitPattern, Clone, Copy)]
+#[repr(C)]
 pub struct Score {
     score: u16,
 }
@@ -16,46 +18,14 @@ impl FromStr for Score {
 }
 
 impl FromRaw for Score {
-    type Err = ();
-    fn from_raw(blob: &[u8]) -> Result<Self, Self::Err> {
-        if blob.len() != 2usize {
-            Err(())
-        } else {
-            todo!()
-        }
-    }
-}
-
-impl ToRaw for Score {
-    fn to_raw(&self) -> Vec<u8> {
+    fn validate(&self) -> bool {
         todo!()
     }
 }
 
 // temporarily here
-pub struct Date {}
-impl FromStr for Date {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        todo!()
-    }
-}
-impl FromRaw for Date {
-    type Err = ();
-    fn from_raw(blob: &[u8]) -> Result<Self, Self::Err> {
-        if blob.len() != 4usize {
-            Err(())
-        } else {
-            todo!()
-        }
-    }
-}
-impl ToRaw for Date {
-    fn to_raw(&self) -> Vec<u8> {
-        todo!()
-    }
-}
+#[derive(NoUninit, AnyBitPattern, Clone, Copy)]
+#[repr(C)]
 pub struct Time {}
 impl FromStr for Time {
     type Err = ();
@@ -65,20 +35,12 @@ impl FromStr for Time {
     }
 }
 impl FromRaw for Time {
-    type Err = ();
-    fn from_raw(blob: &[u8]) -> Result<Self, Self::Err> {
-        if blob.len() != 4usize {
-            Err(())
-        } else {
-            todo!()
-        }
-    }
-}
-impl ToRaw for Time {
-    fn to_raw(&self) -> Vec<u8> {
+    fn validate(&self) -> bool {
         todo!()
     }
 }
+#[derive(NoUninit, AnyBitPattern, Clone, Copy)]
+#[repr(C)]
 pub struct DateTime {}
 impl FromStr for DateTime {
     type Err = ();
@@ -88,17 +50,17 @@ impl FromStr for DateTime {
     }
 }
 impl FromRaw for DateTime {
-    type Err = ();
-    fn from_raw(blob: &[u8]) -> Result<Self, Self::Err> {
-        if blob.len() != 4usize {
-            Err(())
-        } else {
-            todo!()
-        }
+    fn validate(&self) -> bool {
+        todo!()
     }
 }
-impl ToRaw for DateTime {
-    fn to_raw(&self) -> Vec<u8> {
-        todo!()
+
+#[derive(NoUninit, AnyBitPattern, Clone, Copy, Default)]
+#[repr(C)]
+pub struct NoPayload {}
+
+impl NoPayload {
+    pub fn new() -> Self {
+        Self::default()
     }
 }

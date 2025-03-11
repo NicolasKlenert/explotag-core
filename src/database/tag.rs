@@ -1,18 +1,35 @@
+use bytemuck::PodCastError;
+use date::Date;
 use rusqlite::{
     types::{FromSql, FromSqlError, ToSqlOutput},
     ToSql,
 };
-use score::{Date, DateTime, Score, Time};
+use score::{DateTime, NoPayload, Score, Time};
 
-mod score;
+pub mod date;
+pub mod score;
 
-pub trait FromRaw: Sized {
-    type Err;
-    fn from_raw(blob: &[u8]) -> Result<Self, Self::Err>;
+pub enum TagError {
+    SizeMismatch,
+    InvalidBitPattern,
+    UnknownError,
 }
 
-pub trait ToRaw: Sized {
-    fn to_raw(&self) -> Vec<u8>;
+pub trait FromRaw: Sized + bytemuck::AnyBitPattern {
+    fn validate(&self) -> bool;
+    fn from_raw(blob: &[u8]) -> Result<Self, TagError> {
+        let o = *bytemuck::try_from_bytes::<Self>(blob).map_err(|err| match err {
+            PodCastError::SizeMismatch => TagError::SizeMismatch,
+            _ => TagError::UnknownError,
+        })?;
+        // TODO: The err can be SizeMistmatch and for Box and Vec AlignmentMismatch -> we only care about SizeMismatch
+        // We do NOT allow different error for different implementations -> use a TagError with InvalidBitPattern and SizeMisMatch
+        if o.validate() {
+            Ok(o)
+        } else {
+            Err(TagError::InvalidBitPattern)
+        }
+    }
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -25,7 +42,7 @@ pub enum PayloadType {
 }
 
 pub enum Payload {
-    None,
+    None(NoPayload),
     Score(Score),
     Date(Date),
     Time(Time),
@@ -50,19 +67,20 @@ impl PayloadType {
             }
         } else {
             match self {
-                PayloadType::None => Ok(Payload::None),
+                PayloadType::None => Ok(Payload::None(NoPayload::new())),
                 _ => Err(()),
             }
         }
     }
 
-    pub fn with_raw(&self, blob: &[u8]) -> Result<Payload, ()> {
+    // TODO: we might not need the extra question about blob.is_empty
+    pub fn with_raw(&self, blob: &[u8]) -> Result<Payload, TagError> {
         match self {
             PayloadType::None => {
                 if blob.is_empty() {
-                    Ok(Payload::None)
+                    Ok(Payload::None(NoPayload::new()))
                 } else {
-                    Err(())
+                    Err(TagError::SizeMismatch)
                 }
             }
             PayloadType::Score => Ok(Payload::Score(Score::from_raw(blob)?)),
@@ -81,17 +99,17 @@ impl Payload {
         payload_type.parse(text)
     }
 
-    pub fn from_blob(payload_type: PayloadType, blob: &[u8]) -> Result<Self, ()> {
+    pub fn from_blob(payload_type: PayloadType, blob: &[u8]) -> Result<Self, TagError> {
         payload_type.with_raw(blob)
     }
 
-    pub fn to_blob(&self) -> Vec<u8>{
+    pub fn to_blob(&self) -> &[u8] {
         match self {
-            Payload::None => Vec::new(),
-            Payload::Score(score) => score.to_raw(),
-            Payload::Date(date) => date.to_raw(),
-            Payload::Time(time) => time.to_raw(),
-            Payload::DateTime(datetime) => datetime.to_raw(),
+            Payload::None(none) => bytemuck::bytes_of(none),
+            Payload::Score(score) => bytemuck::bytes_of(score),
+            Payload::Date(date) => bytemuck::bytes_of(date),
+            Payload::Time(time) => bytemuck::bytes_of(time),
+            Payload::DateTime(datetime) => bytemuck::bytes_of(datetime),
         }
     }
 }
@@ -104,27 +122,27 @@ impl ToSql for Payload {
 
 impl From<Payload> for rusqlite::types::Value {
     fn from(value: Payload) -> Self {
+        Self::Blob(value.to_blob().to_vec())
+    }
+}
+
+impl<'a> From<&'a Payload> for rusqlite::types::ValueRef<'a> {
+    fn from(value: &'a Payload) -> Self {
         Self::Blob(value.to_blob())
     }
 }
 
-impl From<&Payload> for rusqlite::types::Value {
-    fn from(value: &Payload) -> Self {
-        Self::Blob(value.to_blob())
-    }
-}
+// impl From<Payload> for ToSqlOutput<'_> {
+//     fn from(value: Payload) -> Self {
+//         ToSqlOutput::Owned(value.into())
+//     }
+// }
 
-impl From<Payload> for ToSqlOutput<'_> {
-    fn from(value: Payload) -> Self {
-        ToSqlOutput::Owned(value.into())
-    }
-}
-
-impl From<&Payload> for ToSqlOutput<'_> {
-    fn from(value: &Payload) -> Self {
-        ToSqlOutput::Owned(value.into())
-    }
-}
+// impl<'a> From<&'a Payload> for ToSqlOutput<'a> {
+//     fn from(value: &'a Payload) -> Self {
+//         ToSqlOutput::Borrowed(value.into())
+//     }
+// }
 
 impl TryFrom<u8> for PayloadType {
     type Error = ();
