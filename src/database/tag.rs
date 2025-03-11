@@ -1,13 +1,19 @@
 use bytemuck::PodCastError;
 use date::Date;
+use datetime::DateTime;
+use none::NoPayload;
 use rusqlite::{
     types::{FromSql, FromSqlError, ToSqlOutput},
     ToSql,
 };
-use score::{DateTime, NoPayload, Score, Time};
+use score::Score;
+use time::Time;
 
 pub mod date;
+pub mod datetime;
+pub mod none;
 pub mod score;
+pub mod time;
 
 pub enum TagError {
     SizeMismatch,
@@ -22,13 +28,17 @@ pub trait FromRaw: Sized + bytemuck::AnyBitPattern {
             PodCastError::SizeMismatch => TagError::SizeMismatch,
             _ => TagError::UnknownError,
         })?;
-        // TODO: The err can be SizeMistmatch and for Box and Vec AlignmentMismatch -> we only care about SizeMismatch
-        // We do NOT allow different error for different implementations -> use a TagError with InvalidBitPattern and SizeMisMatch
         if o.validate() {
             Ok(o)
         } else {
             Err(TagError::InvalidBitPattern)
         }
+    }
+}
+
+pub trait ToRaw: Sized + bytemuck::NoUninit {
+    fn to_raw(&self) -> &[u8] {
+        bytemuck::bytes_of(self)
     }
 }
 
@@ -105,11 +115,11 @@ impl Payload {
 
     pub fn to_blob(&self) -> &[u8] {
         match self {
-            Payload::None(none) => bytemuck::bytes_of(none),
-            Payload::Score(score) => bytemuck::bytes_of(score),
-            Payload::Date(date) => bytemuck::bytes_of(date),
-            Payload::Time(time) => bytemuck::bytes_of(time),
-            Payload::DateTime(datetime) => bytemuck::bytes_of(datetime),
+            Payload::None(none) => none.to_raw(),
+            Payload::Score(score) => score.to_raw(),
+            Payload::Date(date) => date.to_raw(),
+            Payload::Time(time) => time.to_raw(),
+            Payload::DateTime(datetime) => datetime.to_raw(),
         }
     }
 }

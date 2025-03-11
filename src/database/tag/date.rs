@@ -1,8 +1,6 @@
-use std::{fmt::Display, str::FromStr};
-
+use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
-
-use super::FromRaw;
+use std::{fmt::Display, str::FromStr};
 
 #[derive(NoUninit, AnyBitPattern, Clone, Copy)]
 #[repr(C)]
@@ -32,16 +30,11 @@ impl Date {
      * Create a new date. Checks if the date is valid. Value of 0 is interpreted as unknown.
      */
     pub fn new(year: u16, month: u8, day: u8) -> Result<Self, ()> {
-        const DAYS_PER_MONTH: [u8; 12] = [31, 28, 31, 30, 30, 30, 31, 31, 30, 31, 30, 31];
-        if month > 12 {
+        let unsafe_date = Date { year, month, day };
+        if !unsafe_date.validate() {
             return Err(());
         }
-        if day > DAYS_PER_MONTH[month as usize] && !(day == 29 && month == 2 && is_leap_year(year))
-        {
-            return Err(());
-        }
-
-        Ok(Date { year, month, day })
+        Ok(unsafe_date)
     }
 }
 
@@ -73,9 +66,20 @@ impl Display for Date {
 
 impl FromRaw for Date {
     fn validate(&self) -> bool {
-        todo!()
+        const DAYS_PER_MONTH: [u8; 12] = [31, 28, 31, 30, 30, 30, 31, 31, 30, 31, 30, 31];
+        if self.month > 12 {
+            return false;
+        }
+        if self.day > DAYS_PER_MONTH[self.month as usize]
+            && !(self.day == 29 && self.month == 2 && is_leap_year(self.year))
+        {
+            return false;
+        }
+        true
     }
 }
+
+impl ToRaw for Date {}
 
 mod tests {
     use super::*;
@@ -99,10 +103,12 @@ mod tests {
         let date5 = Date::new(2024, 2, 1).unwrap();
         let date6 = Date::new(2025, 1, 1).unwrap();
 
-        assert!(bytemuck::bytes_of(&date1) < bytemuck::bytes_of(&date2));
-        assert!(bytemuck::bytes_of(&date2) < bytemuck::bytes_of(&date3));
-        assert!(bytemuck::bytes_of(&date3) < bytemuck::bytes_of(&date4));
-        assert!(bytemuck::bytes_of(&date4) < bytemuck::bytes_of(&date5));
-        assert!(bytemuck::bytes_of(&date5) < bytemuck::bytes_of(&date6));
+        assert!(date1.to_raw() < date2.to_raw());
+        assert!(date2.to_raw() < date3.to_raw());
+        assert!(date3.to_raw() < date4.to_raw());
+        assert!(date4.to_raw() < date5.to_raw());
+        assert!(date5.to_raw() < date6.to_raw());
+
+        //TODO: as bytes could be swapped, the u16 may generate problems! -> we need to swap bytes to allow for memcmp
     }
 }

@@ -254,7 +254,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use crate::database::tag::score::NoPayload;
+    use crate::database::tag::none::NoPayload;
 
     use super::*;
     use std::{fs::File, io::Write};
