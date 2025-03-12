@@ -9,19 +9,9 @@ use std::str::FromStr;
 #[derive(NoUninit, AnyBitPattern, Clone, Copy)]
 #[repr(C)]
 pub struct Score {
-    #[cfg(target_endian = "little")]
     rating: [u8; 8],
-    #[cfg(target_endian = "little")]
     deviation: [u8; 8],
-    #[cfg(target_endian = "little")]
     volatility: [u8; 8],
-
-    #[cfg(target_endian = "big")]
-    volatility: [u8; 8],
-    #[cfg(target_endian = "big")]
-    deviation: [u8; 8],
-    #[cfg(target_endian = "big")]
-    rating: [u8; 8],
 }
 
 impl Default for Score {

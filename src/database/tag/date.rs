@@ -5,19 +5,9 @@ use std::{fmt::Display, str::FromStr};
 #[derive(NoUninit, AnyBitPattern, Clone, Copy)]
 #[repr(C)]
 pub struct Date {
-    #[cfg(target_endian = "little")]
     year: [u8; 2],
-    #[cfg(target_endian = "little")]
     month: u8,
-    #[cfg(target_endian = "little")]
     day: u8,
-
-    #[cfg(target_endian = "big")]
-    day: u8,
-    #[cfg(target_endian = "big")]
-    month: u8,
-    #[cfg(target_endian = "big")]
-    year: u16,
 }
 
 //TODO: alternative could be a SQLDate and a Date Struct (converting from and to, using big endian to allow memcmp)
