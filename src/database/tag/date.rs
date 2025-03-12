@@ -6,7 +6,7 @@ use std::{fmt::Display, str::FromStr};
 #[repr(C)]
 pub struct Date {
     #[cfg(target_endian = "little")]
-    year: u16,
+    year: [u8; 2],
     #[cfg(target_endian = "little")]
     month: u8,
     #[cfg(target_endian = "little")]
@@ -19,6 +19,8 @@ pub struct Date {
     #[cfg(target_endian = "big")]
     year: u16,
 }
+
+//TODO: alternative could be a SQLDate and a Date Struct (converting from and to, using big endian to allow memcmp)
 
 pub const fn is_leap_year(year: u16) -> bool {
     let d = if year % 100 == 0 { 15 } else { 3 };
@@ -30,7 +32,11 @@ impl Date {
      * Create a new date. Checks if the date is valid. Value of 0 is interpreted as unknown.
      */
     pub fn new(year: u16, month: u8, day: u8) -> Result<Self, ()> {
-        let unsafe_date = Date { year, month, day };
+        let unsafe_date = Date {
+            year: year.to_be_bytes(),
+            month,
+            day,
+        };
         if !unsafe_date.validate() {
             return Err(());
         }
@@ -48,15 +54,21 @@ impl FromStr for Date {
 
 impl Display for Date {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.year != 0 {
+        if self.year[1] != 0 {
             if self.month != 0 {
                 if self.day != 0 {
-                    write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+                    write!(
+                        f,
+                        "{:04}-{:02}-{:02}",
+                        u16::from_be_bytes(self.year),
+                        self.month,
+                        self.day
+                    )
                 } else {
-                    write!(f, "{:04}-{:02}", self.year, self.month)
+                    write!(f, "{:04}-{:02}", u16::from_be_bytes(self.year), self.month)
                 }
             } else {
-                write!(f, "{:04}", self.year)
+                write!(f, "{:04}", u16::from_be_bytes(self.year))
             }
         } else {
             write!(f, "unknown date")
@@ -71,7 +83,7 @@ impl FromRaw for Date {
             return false;
         }
         if self.day > DAYS_PER_MONTH[self.month as usize]
-            && !(self.day == 29 && self.month == 2 && is_leap_year(self.year))
+            && !(self.day == 29 && self.month == 2 && is_leap_year(u16::from_be_bytes(self.year)))
         {
             return false;
         }
@@ -103,12 +115,15 @@ mod tests {
         let date5 = Date::new(2024, 2, 1).unwrap();
         let date6 = Date::new(2025, 1, 1).unwrap();
 
+        let date7 = Date::new(255, 1, 1).unwrap();
+        let date8 = Date::new(256, 1, 1).unwrap();
+
         assert!(date1.to_raw() < date2.to_raw());
         assert!(date2.to_raw() < date3.to_raw());
         assert!(date3.to_raw() < date4.to_raw());
         assert!(date4.to_raw() < date5.to_raw());
         assert!(date5.to_raw() < date6.to_raw());
 
-        //TODO: as bytes could be swapped, the u16 may generate problems! -> we need to swap bytes to allow for memcmp
+        assert!(date7.to_raw() < date8.to_raw());
     }
 }
