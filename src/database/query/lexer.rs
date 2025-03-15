@@ -1,0 +1,210 @@
+use crate::database::tag::date::Date;
+use std::{iter::Peekable, str::Chars};
+
+/**
+ * The Lexer parses the input into tokens, the tokens are hereby simple identifiers/numbers/keywords for which we don't need any database context.
+ * Basically the lexer checks syntax but not the logix of the query!
+ *
+ */
+struct Lexer<'a> {
+    // Has the string it "iterates" through (token by token) as an iterator of chars
+    chars: Peekable<Chars<'a>>,
+    buffer: String,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum Token<'a> {
+    Ident(&'a str),
+    Number(u32),
+    Float(f32),
+    Date(&'a str),
+    Time(&'a str),
+    WhiteSpace,
+    Colon,
+    BracketOpen,
+    BracketClose,
+    Not,
+    And,
+    Or,
+    Equal,
+    Less,
+    GreaterOrEqual,
+    LessOrEqual,
+    Greater,
+    Between,
+    Sort,
+    // SortAsc(&'a str),  // sort with the specified tag (sort:score OR sort<score) -> we allow Token::Sort, Token::Colon, Token::Ident
+    // SortDesc(&'a str), // sort>score BUT what if we want to sort for muliple values?
+}
+
+impl<'a> Lexer<'a> {
+    pub fn new(s: &str) -> Lexer<'_> {
+        Lexer {
+            chars: s.chars().peekable(),
+            buffer: String::new(),
+        }
+    }
+
+    /**
+     *  Get the next Token. Previous Tokens are not valid anymore.
+     *
+     *  Chars in the first march statement are not allowed for identifiers as the first char in the word!
+     *  The method Lexer::ident_chars shows which chars are allowed in the middle of the identifier!
+     */
+    pub fn next_token(&mut self) -> Option<Token> {
+        self.buffer.clear();
+        // trim whitespace
+        while self.chars.peek()?.is_whitespace() {
+            self.chars.next();
+        }
+
+        Some(match self.chars.peek()? {
+            // c if c.is_whitespace() => self.read_whitespace(),
+            '0'..='9' => self.read_numeral()?,
+            ':' => {
+                self.chars.next();
+                Token::Colon
+            }
+            '(' => {
+                self.chars.next();
+                Token::BracketOpen
+            }
+            ')' => {
+                self.chars.next();
+                Token::BracketClose
+            }
+            '-' | '!' => {
+                self.chars.next();
+                Token::Not
+            }
+            '&' => {
+                self.chars.next();
+                Token::And
+            }
+            '|' => {
+                self.chars.next();
+                Token::Or
+            }
+            '=' => {
+                self.chars.next();
+                Token::Equal
+            }
+            //TODO: check for <=, >=, <, >, <>, BETWEEN, NOT, AND, OR, SORT
+            _ => self.read_ident(),
+        })
+    }
+
+    /**
+     * Set current char into buffer or return None if we are at the end.
+     */
+    fn advance(&mut self) -> Option<char> {
+        let char = self.chars.next();
+        if let Some(c) = char {
+            self.buffer.push(c);
+        }
+        char
+    }
+
+    fn read_whitespace(&mut self) -> Token {
+        while let Some(c) = self.chars.peek() {
+            if !c.is_whitespace() {
+                break;
+            }
+            self.chars.next();
+        }
+        Token::WhiteSpace
+    }
+
+    fn read_ident(&mut self) -> Token {
+        let mut inquote = false;
+        while let Some(c) = self.chars.peek() {
+            if *c == '"' {
+                inquote = !inquote;
+                self.chars.next();
+                continue;
+            }
+            if *c == '\\' {
+                // consume current and save next token
+                self.chars.next();
+                self.advance();
+                continue;
+            }
+            if !inquote && !Lexer::ident_char(c) {
+                break;
+            }
+            self.advance();
+        }
+        Token::Ident(&self.buffer)
+    }
+
+    fn read_numeral(&mut self) -> Option<Token> {
+        let mut float = false;
+        let mut date = false;
+        let mut time = false;
+
+        while let Some(c) = self.chars.peek() {
+            if *c == '.' {
+                float = true;
+            } else if *c == '-' {
+                date = true;
+            } else if *c == ':' {
+                time = true;
+            } else if !c.is_numeric() && *c != '_' {
+                break;
+            }
+            self.advance();
+        }
+
+        // parse buffer
+        if date {
+            Some(Token::Date(&self.buffer))
+        } else if time {
+            Some(Token::Time(&self.buffer))
+        } else if float {
+            let number = self.buffer.parse().ok()?;
+            Some(Token::Float(number))
+        } else {
+            let number = self.buffer.parse().ok()?;
+            Some(Token::Number(number))
+        }
+    }
+
+    fn ident_char(c: &char) -> bool {
+        c.is_alphanumeric() || *c == ':' || *c == '_' || *c == '-'
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lexer_string_tags() {
+        let input = "author:name key:va\\&lue complex:\"This is a test\"";
+        let mut lexer = Lexer::new(input);
+        assert_eq!(lexer.next_token(), Some(Token::Ident("author:name")));
+        assert_eq!(lexer.next_token(), Some(Token::Ident("key:va&lue")));
+        assert_eq!(
+            lexer.next_token(),
+            Some(Token::Ident("complex:This is a test"))
+        );
+        assert_eq!(lexer.next_token(), None);
+    }
+
+    #[test]
+    fn lexer_payload_tags() {
+        let input = "score=500 & author:me & !favorite";
+        let mut lexer = Lexer::new(input);
+        assert_eq!(lexer.next_token(), Some(Token::Ident("score")));
+        assert_eq!(lexer.next_token(), Some(Token::Equal));
+        assert_eq!(lexer.next_token(), Some(Token::Number(500)));
+
+        assert_eq!(lexer.next_token(), Some(Token::And));
+        assert_eq!(lexer.next_token(), Some(Token::Ident("author:me")));
+
+        assert_eq!(lexer.next_token(), Some(Token::And));
+        assert_eq!(lexer.next_token(), Some(Token::Not));
+        assert_eq!(lexer.next_token(), Some(Token::Ident("favorite")));
+        assert_eq!(lexer.next_token(), None);
+    }
+}

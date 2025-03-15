@@ -6,8 +6,8 @@ use super::{
 pub enum QueryElement {
     Element(QueryCondition),
     Operator(BooleanOperator),
-    LeftBracket,
-    RightBracket,
+    BracketOpen,
+    BracketClose,
 }
 
 impl BuildSQL for QueryElement {
@@ -19,8 +19,8 @@ impl BuildSQL for QueryElement {
                 inserter.insert_char(')');
             }
             QueryElement::Operator(op) => op.build_sql(inserter),
-            QueryElement::LeftBracket => inserter.insert_char('('),
-            QueryElement::RightBracket => inserter.insert_char(')'),
+            QueryElement::BracketOpen => inserter.insert_char('('),
+            QueryElement::BracketClose => inserter.insert_char(')'),
         }
     }
 }

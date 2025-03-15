@@ -4,6 +4,7 @@ pub use statement::StatementCreator;
 
 mod condition;
 mod element;
+mod lexer;
 mod operator;
 mod statement;
 

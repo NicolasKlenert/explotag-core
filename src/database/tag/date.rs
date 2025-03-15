@@ -2,7 +2,7 @@ use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
 use std::{fmt::Display, str::FromStr};
 
-#[derive(NoUninit, AnyBitPattern, Clone, Copy, Debug)]
+#[derive(NoUninit, AnyBitPattern, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(C)]
 pub struct Date {
     year: [u8; 2],
