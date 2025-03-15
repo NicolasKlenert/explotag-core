@@ -11,7 +11,7 @@ use std::{
 
 use file::{FileHash, FileId};
 use query::{BuildSQL, StatementCreator};
-use tag::{Payload, PayloadType, Tag, TagId};
+use tag::{Payload, PayloadType, TagId};
 // use log::kv::ToValue;
 use rusqlite::{Connection, OptionalExtension, Statement, ToSql};
 
@@ -19,29 +19,6 @@ use rusqlite::{Connection, OptionalExtension, Statement, ToSql};
 pub struct Database {
     conn: Connection,
     folder: PathBuf,
-}
-
-#[cfg(unix)]
-pub fn device_num<P: AsRef<Path>>(path: P) -> std::io::Result<u64> {
-    use std::os::unix::fs::MetadataExt;
-
-    path.as_ref().metadata().map(|md| md.dev())
-}
-
-#[cfg(windows)]
-pub fn device_num<P: AsRef<Path>>(path: P) -> std::io::Result<u64> {
-    use winapi_util::{file, Handle};
-
-    let h = Handle::from_path_any(path)?;
-    file::information(h).map(|info| info.volume_serial_number())
-}
-
-// this only works for already existing files!
-// use an option with paths!
-fn same_filesystem<P: AsRef<Path>>(path1: P, path2: P) -> std::io::Result<bool> {
-    let num1 = device_num(path1)?;
-    let num2 = device_num(path2)?;
-    Ok(num1 == num2)
 }
 
 pub struct ParamInserter<'stmt, 'conn> {
@@ -160,14 +137,6 @@ impl Database {
     }
 
     pub fn query<Q: BuildSQL>(&mut self, query: Q) -> Vec<FileId> {
-        // let mut sql = String::new();
-        // query.sql(&mut sql);
-        // let mut stmt = self.conn.prepare(&sql).unwrap();
-        // {
-        //     let mut inserter = ParamInserter::new(&mut stmt);
-        //     query.param(&mut inserter);
-        // }
-        // let res = stmt.raw_bind_parameter(0, 15);
         let mut creator = StatementCreator::new();
         query.build_sql(&mut creator);
         let mut stmt = creator
