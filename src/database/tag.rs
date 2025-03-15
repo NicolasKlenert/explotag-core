@@ -43,7 +43,7 @@ pub trait ToRaw: Sized + bytemuck::NoUninit {
     }
 }
 
-#[derive(EnumDiscriminants)]
+#[derive(Debug, EnumDiscriminants)]
 #[strum_discriminants(name(PayloadType))]
 pub enum Payload {
     None(NoPayload),

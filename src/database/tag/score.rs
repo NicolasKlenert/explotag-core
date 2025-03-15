@@ -6,7 +6,7 @@ use std::str::FromStr;
 //TODO: this does not work, as the byte order of f64 is incorrect. Instead SQL Score is a wrapper around bytes ("in the correct order").
 //TODO: we then decode the f64 when necessary. We also encode f64 when necessary.
 
-#[derive(NoUninit, AnyBitPattern, Clone, Copy)]
+#[derive(NoUninit, AnyBitPattern, Clone, Copy, Debug)]
 #[repr(C)]
 pub struct Score {
     rating: [u8; 8],
