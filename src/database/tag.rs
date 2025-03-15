@@ -7,6 +7,7 @@ use rusqlite::{
     ToSql,
 };
 use score::Score;
+use strum::EnumDiscriminants;
 use time::Time;
 
 pub mod date;
@@ -42,15 +43,8 @@ pub trait ToRaw: Sized + bytemuck::NoUninit {
     }
 }
 
-#[derive(Debug, Copy, Clone)]
-pub enum PayloadType {
-    None,
-    Score,
-    Date,
-    Time,
-    DateTime,
-}
-
+#[derive(EnumDiscriminants)]
+#[strum_discriminants(name(PayloadType))]
 pub enum Payload {
     None(NoPayload),
     Score(Score),
@@ -59,11 +53,18 @@ pub enum Payload {
     DateTime(DateTime),
 }
 
+pub struct Tag {
+    pub id: TagId,
+    pub payload: Payload,
+}
+
 impl PayloadType {
     /**
      * Try to parse a string to the specified Payload.
      *
      * TODO: Replace the empty error with an error type which makes sense
+     *
+     * ALSO: instead of only parsing, we also get some QueryContext
      */
     pub fn parse(&self, text: Option<String>) -> Result<Payload, ()> {
         // check if text is none and payload none, otherwise return error

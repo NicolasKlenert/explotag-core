@@ -10,9 +10,10 @@ use std::{
 };
 
 use file::{FileHash, FileId};
-use tag::{Payload, PayloadType, TagId};
+use query::{BuildSQL, StatementCreator};
+use tag::{Payload, PayloadType, Tag, TagId};
 // use log::kv::ToValue;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Statement, ToSql};
 
 #[derive(Debug)]
 pub struct Database {
@@ -41,6 +42,30 @@ fn same_filesystem<P: AsRef<Path>>(path1: P, path2: P) -> std::io::Result<bool> 
     let num1 = device_num(path1)?;
     let num2 = device_num(path2)?;
     Ok(num1 == num2)
+}
+
+pub struct ParamInserter<'stmt, 'conn> {
+    stmt: &'stmt mut Statement<'conn>,
+    cnt: usize,
+    error: Option<rusqlite::Error>,
+}
+
+impl<'stmt, 'conn> ParamInserter<'stmt, 'conn> {
+    pub fn new(stmt: &'stmt mut Statement<'conn>) -> Self {
+        ParamInserter {
+            stmt,
+            cnt: 0,
+            error: None,
+        }
+    }
+
+    pub fn insert<T: ToSql>(&mut self, param: T) {
+        if self.error.is_none() {
+            if let Err(err) = self.stmt.raw_bind_parameter(self.cnt, param) {
+                self.error = Some(err);
+            }
+        }
+    }
 }
 
 impl Database {
@@ -134,17 +159,41 @@ impl Database {
             .expect("Error in add_tag");
     }
 
+    pub fn query<Q: BuildSQL>(&mut self, query: Q) -> Vec<FileId> {
+        // let mut sql = String::new();
+        // query.sql(&mut sql);
+        // let mut stmt = self.conn.prepare(&sql).unwrap();
+        // {
+        //     let mut inserter = ParamInserter::new(&mut stmt);
+        //     query.param(&mut inserter);
+        // }
+        // let res = stmt.raw_bind_parameter(0, 15);
+        let mut creator = StatementCreator::new();
+        query.build_sql(&mut creator);
+        let mut stmt = creator
+            .stmt(&mut self.conn)
+            .expect("Query does not produce a valid SQL String");
+        let mut rows = creator
+            .rows(&mut stmt)
+            .expect("Query can not be executed succesfully");
+        let mut result = Vec::new();
+        while let Some(row) = rows.next().expect("Error getting next row") {
+            result.push(row.get("fileid").expect("invalid column name"));
+        }
+        result
+    }
+
     /**
      * Simple Dummy Query for now
      */
-    pub fn query(&self, tags: Vec<TagId>) -> Vec<FileId> {
+    pub fn query_dummy(&self, tags: Vec<TagId>) -> Vec<FileId> {
         // dynamically prepared statement
         let vars = Self::repeat_vars(tags.len());
-        let sql = format!("SELECT fileid FROM filetag WHERE tagid IN ({}) GROUP BY fileid HAVING COUNT(DISTINCT tagid) = {} AND COUNT(*) = {}", vars, tags.len(), tags.len());
+        let sql = format!("SELECT filed FROM filetag WHERE tagid IN ({}) GROUP BY fileid HAVING COUNT(DISTINCT tagid) = {} AND COUNT(*) = {}", vars, tags.len(), tags.len());
         self.conn
             .prepare(&sql)
             .unwrap()
-            .query_map(rusqlite::params_from_iter(tags), |row| {
+            .query_map(rusqlite::params_from_iter(tags.iter()), |row| {
                 row.get::<_, FileId>("fileid")
             })
             .expect("Error in query")
@@ -256,7 +305,10 @@ impl Database {
 mod tests {
     use crate::database::tag::none::NoPayload;
 
-    use super::*;
+    use super::{
+        tag::{date::Date, score::Score},
+        *,
+    };
     use std::{fs::File, io::Write};
 
     #[test]
@@ -266,7 +318,85 @@ mod tests {
         let tagid = db.create_tag("Tag1".to_owned(), PayloadType::None);
         db.add_tag(fileid, tagid, Payload::None(NoPayload::new()));
         //TODO: query all filed with tag of tagid
-        assert_eq!(db.query(vec![tagid]), vec![fileid]);
+        assert_eq!(db.query_dummy(vec![tagid]), vec![fileid]);
+    }
+
+    #[test]
+    fn database_query() {
+        let db = Database::dummy().expect("Error while creating DB");
+
+        let fileid_1 = db.insert_fileid(FileHash::from_raw(0u128));
+        let fileid_2 = db.insert_fileid(FileHash::from_raw(1u128));
+
+        let tag_none_1 = db.create_tag("Tag1".to_owned(), PayloadType::None);
+        let tag_date_1 = db.create_tag("date1".to_owned(), PayloadType::Date);
+        let tag_score_1 = db.create_tag("score1".to_owned(), PayloadType::Score);
+
+        db.add_tag(fileid_1, tag_none_1, Payload::None(NoPayload::new()));
+        db.add_tag(
+            fileid_1,
+            tag_date_1,
+            Payload::Date(Date::new(2024, 1, 1).unwrap()),
+        );
+        db.add_tag(
+            fileid_2,
+            tag_date_1,
+            Payload::Date(Date::new(2024, 1, 1).unwrap()),
+        );
+        db.add_tag(
+            fileid_1,
+            tag_score_1,
+            Payload::Score(Score::with_rating(1000.0)),
+        );
+        db.add_tag(
+            fileid_2,
+            tag_score_1,
+            Payload::Score(Score::with_rating(1300.0)),
+        );
+
+        // we try out the query by hand for now
+        // SELECT DISTINCT t1.file_id
+        // FROM your_table t1
+        // WHERE
+        // -- Condition Group 1: (tag_id_1, payload_1) OR (tag_id_2, payload_2)
+        // (EXISTS (SELECT 1 FROM your_table t2 WHERE t2.file_id = t1.file_id AND t2.tag_id = tag_id_1 AND t2.payload = payload_1)
+        // OR EXISTS (SELECT 1 FROM your_table t2 WHERE t2.file_id = t1.file_id AND t2.tag_id = tag_id_2 AND t2.payload = payload_2))
+
+        // AND
+
+        // -- Condition Group 2: (tag_id_3, payload_3) AND (tag_id_4, payload_4)
+        // EXISTS (SELECT 1 FROM your_table t3 WHERE t3.file_id = t1.file_id AND t3.tag_id = tag_id_3 AND t3.payload = payload_3)
+        // AND EXISTS (SELECT 1 FROM your_table t4 WHERE t4.file_id = t1.file_id AND t4.tag_id = tag_id_4 AND t4.payload = payload_4)
+
+        // OR
+
+        // -- Condition Group 3: (tag_id_5, payload_5)
+        // EXISTS (SELECT 1 FROM your_table t5 WHERE t5.file_id = t1.file_id AND t5.tag_id = tag_id_5 AND t5.payload = payload_5);
+
+        let sql = "SELECT DISTINCT fileid FROM filetag t1 WHERE EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.fileid AND t2.tagid = ?1 AND t2.payload = ?2) AND EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.fileid AND t2.tagid = ?3 and t2.payload = ?4)";
+        let params = (
+            tag_score_1,
+            Payload::Score(Score::with_rating(1300.0)),
+            tag_date_1,
+            Payload::Date(Date::new(2024, 1, 1).unwrap()),
+        );
+
+        // TODO: ask query -> if only existence, we finish after t5.tag_id = tag_id_5. Otherwise add "AND t5.payload XXX payload_5 XXX payload6"
+
+        let fileids: Vec<FileId> = db
+            .conn
+            .prepare(sql)
+            .unwrap()
+            .query(params)
+            .unwrap()
+            .mapped(|row| row.get("fileid"))
+            .flat_map(|r| r.ok().map(|id: i64| id.into()))
+            .collect();
+
+        assert_eq!(fileids, vec![fileid_2]);
+        //TODO: check if fileids are correct
+
+        // assert_eq!(db.query(vec![tagid]), vec![fileid]);
     }
 
     #[test]
