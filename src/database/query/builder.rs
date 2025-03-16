@@ -139,17 +139,6 @@ impl QueryBuilder {
         self.finalize()
     }
 
-    // fn check_default_boolean_connect(&mut self) -> Result<(), QueryBuilderError> {
-    //     if !self.boolean_connection {
-    //         match self.negation {
-    //             true => self.or()?,
-    //             false => self.and()?,
-    //         }
-    //         self.boolean_connection = true;
-    //     }
-    //     Ok(())
-    // }
-
     fn negate(&mut self) -> Result<(), QueryBuilderError> {
         self.check_connect_tags();
         self.next_negate = !self.next_negate;
@@ -178,9 +167,9 @@ impl QueryBuilder {
     }
 
     fn tag(&mut self, tag: TagId) -> Result<(), QueryBuilderError> {
+        self.end_condition_list()?;
         self.check_connect_tags();
         self.set_default_connect();
-        // self.end_condition_list()?;
         self.query.push(QueryElement::Tag(tag));
         self.condition_start = Some(self.query.len());
         self.condition_end = Some(self.query.len());
@@ -265,7 +254,7 @@ impl QueryBuilder {
     }
 
     fn finalize(&mut self) -> Result<&Query, QueryBuilderError> {
-        // self.end_condition_list()?;
+        self.end_condition_list()?;
         // ignore everything after that and end the query by closing brackets?
         // check if the query is valid and return afterwards if it is the case
         if !self.tags_negation.is_empty() {
@@ -296,7 +285,7 @@ impl QueryBuilder {
                 return Err(QueryBuilderError::InvalidBrackets);
             }
             // remove default condition boolean connection
-            self.condition_connection = None;
+            // self.condition_connection = None;
             // add default tag connection
             // self.tag_connection = Some(self.query.len())
         }

@@ -1,9 +1,7 @@
-use super::tag::{Payload, TagId};
+use super::tag::TagId;
 use builder::QueryBuilder;
-use condition::{PayloadCondition, QueryCondition};
 use element::QueryElement;
 use operator::BooleanOperator;
-use parser::Parser;
 pub use statement::StatementCreator;
 
 mod builder;
