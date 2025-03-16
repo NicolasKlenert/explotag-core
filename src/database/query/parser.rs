@@ -1,3 +1,5 @@
+use serde_json::map::Iter;
+
 /**
  * After the Lexer, we need to flatten the tokens.
  * - check the id of all identifiers
@@ -21,9 +23,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub fn next_element(&mut self) -> Option<QueryElement> {
-        None
-    }
+    // pub fn next_element(&mut self) -> Option<QueryElement> {
+    //     None
+    // }
 
     // pub fn build(mut self) -> Result<Query, ()> {
     //     while let Some(token) = self.lexer.next_token() {
@@ -36,4 +38,12 @@ impl<'a> Parser<'a> {
     //     }
     //     Ok(self.query)
     // }
+}
+
+impl<'a> Iterator for Parser<'a> {
+    type Item = QueryElement;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        todo!()
+    }
 }
