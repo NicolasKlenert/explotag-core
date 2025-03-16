@@ -1,20 +1,18 @@
 use super::{statement::StatementCreator, BuildSQL};
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum BooleanOperator {
     And,
-    AndNot,
     Or,
-    OrNot,
+    Not,
 }
 
 impl BuildSQL for BooleanOperator {
     fn build_sql(&self, inserter: &mut StatementCreator) {
         match self {
-            BooleanOperator::And => inserter.insert_text(" AND EXISTS "),
-            BooleanOperator::AndNot => inserter.insert_text(" AND NOT EXISTS "),
-            BooleanOperator::Or => inserter.insert_text(" OR EXISTS "),
-            BooleanOperator::OrNot => inserter.insert_text(" OR NOT EXISTS "),
+            BooleanOperator::And => inserter.insert_text(" AND"),
+            BooleanOperator::Or => inserter.insert_text(" OR"),
+            BooleanOperator::Not => inserter.insert_text(" NOT"),
         }
     }
 }

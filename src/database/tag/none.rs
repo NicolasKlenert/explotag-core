@@ -2,7 +2,7 @@ use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
 use std::{fmt::Display, str::FromStr};
 
-#[derive(NoUninit, AnyBitPattern, Clone, Copy, Default, Debug)]
+#[derive(NoUninit, AnyBitPattern, Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct NoPayload {}
 

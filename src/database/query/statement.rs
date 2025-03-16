@@ -46,6 +46,14 @@ impl<'a> StatementCreator<'a> {
         self.insert_param(param2);
     }
 
+    pub fn sql(&self) -> &str {
+        &self.sql
+    }
+
+    pub fn params(&self) -> &Vec<ToSqlOutput> {
+        &self.params
+    }
+
     /**
      * Prepare the statement buffered.
      *

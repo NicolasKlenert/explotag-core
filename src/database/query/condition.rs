@@ -2,7 +2,7 @@ use super::{statement::StatementCreator, BuildSQL};
 use crate::database::tag::{Payload, TagId};
 use strum::EnumDiscriminants;
 
-#[derive(Debug, EnumDiscriminants)]
+#[derive(Debug, EnumDiscriminants, PartialEq, Eq)]
 #[strum_discriminants(name(PayloadConditionType))]
 pub enum PayloadCondition {
     Equal(Payload),
@@ -78,32 +78,28 @@ impl BuildSQL for PayloadCondition {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
         match self {
             PayloadCondition::Equal(payload) => {
-                inserter.insert_one(" AND t2.payload = ?", payload);
+                inserter.insert_one(" t2.payload = ?", payload);
             }
             PayloadCondition::NotEqual(payload) => {
-                inserter.insert_one(" AND t2.payload <> ?", payload);
+                inserter.insert_one(" t2.payload <> ?", payload);
             }
             PayloadCondition::Less(payload) => {
-                inserter.insert_one(" AND t2.payload < ?", payload);
+                inserter.insert_one(" t2.payload < ?", payload);
             }
             PayloadCondition::GreaterOrEqual(payload) => {
-                inserter.insert_one(" AND t2.payload >= ?", payload);
+                inserter.insert_one(" t2.payload >= ?", payload);
             }
             PayloadCondition::LessOrEqual(payload) => {
-                inserter.insert_one(" AND t2.payload <= ?", payload);
+                inserter.insert_one(" t2.payload <= ?", payload);
             }
             PayloadCondition::Greater(payload) => {
-                inserter.insert_one(" AND t2.payload > ?", payload);
+                inserter.insert_one(" t2.payload > ?", payload);
             }
             PayloadCondition::Between(payload_min, payload_max) => {
-                inserter.insert_two(" AND t2.payload BETWEEN ? AND ?", payload_min, payload_max);
+                inserter.insert_two(" t2.payload BETWEEN ? AND ?", payload_min, payload_max);
             }
             PayloadCondition::NotBetween(payload_min, payload_max) => {
-                inserter.insert_two(
-                    " AND t2.payload NOT BETWEEN ? AND ?",
-                    payload_min,
-                    payload_max,
-                );
+                inserter.insert_two(" t2.payload NOT BETWEEN ? AND ?", payload_min, payload_max);
             }
             PayloadCondition::None => {}
         }
@@ -114,6 +110,18 @@ impl BuildSQL for PayloadCondition {
 pub struct QueryCondition {
     tag: TagId,
     condition: PayloadCondition,
+}
+
+impl QueryCondition {
+    pub fn new(tag: TagId) -> Self {
+        QueryCondition {
+            tag,
+            condition: PayloadCondition::None,
+        }
+    }
+    pub fn condition(&mut self, cond: PayloadCondition) {
+        self.condition = cond;
+    }
 }
 
 impl BuildSQL for QueryCondition {

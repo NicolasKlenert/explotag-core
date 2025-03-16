@@ -1,4 +1,3 @@
-use crate::database::tag::date::Date;
 use std::{iter::Peekable, str::Chars};
 
 /**
@@ -6,30 +5,28 @@ use std::{iter::Peekable, str::Chars};
  * Basically the lexer checks syntax but not the logix of the query!
  *
  */
-struct Lexer<'a> {
+pub struct Lexer<'a> {
     // Has the string it "iterates" through (token by token) as an iterator of chars
     chars: Peekable<Chars<'a>>,
     buffer: String,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
-enum Token<'a> {
+pub enum Token<'a> {
     Ident(&'a str),
     Number(u32),
     Float(f32),
     Date(&'a str),
     Time(&'a str),
-    WhiteSpace,
     Colon,
     BracketOpen,
     BracketClose,
     Not,
+    ExistNot, // not which is only allowed before a tag
     And,
     Or,
     Equal,
     Less,
-    GreaterOrEqual,
-    LessOrEqual,
     Greater,
     Between,
     Sort,
@@ -73,7 +70,11 @@ impl<'a> Lexer<'a> {
                 self.chars.next();
                 Token::BracketClose
             }
-            '-' | '!' => {
+            '-' => {
+                self.chars.next();
+                Token::ExistNot
+            }
+            '!' => {
                 self.chars.next();
                 Token::Not
             }
@@ -89,7 +90,14 @@ impl<'a> Lexer<'a> {
                 self.chars.next();
                 Token::Equal
             }
-            //TODO: check for <=, >=, <, >, <>, BETWEEN, NOT, AND, OR, SORT
+            '<' => {
+                self.chars.next();
+                Token::Less
+            }
+            '>' => {
+                self.chars.next();
+                Token::Greater
+            }
             _ => self.read_ident(),
         })
     }
@@ -103,16 +111,6 @@ impl<'a> Lexer<'a> {
             self.buffer.push(c);
         }
         char
-    }
-
-    fn read_whitespace(&mut self) -> Token {
-        while let Some(c) = self.chars.peek() {
-            if !c.is_whitespace() {
-                break;
-            }
-            self.chars.next();
-        }
-        Token::WhiteSpace
     }
 
     fn read_ident(&mut self) -> Token {
@@ -134,7 +132,29 @@ impl<'a> Lexer<'a> {
             }
             self.advance();
         }
-        Token::Ident(&self.buffer)
+        // we now have the identifier in the buffer, check if it is a keyword
+        Lexer::keyword(&self.buffer).unwrap_or(Token::Ident(&self.buffer))
+    }
+
+    /**
+     * Check if the string is a reserved keyword.
+     */
+    fn keyword(ident: &str) -> Option<Token> {
+        // hand written switch statement (trie) is best, but for now just check all keywords one after another
+        if ident.eq_ignore_ascii_case("AND") {
+            Some(Token::And)
+        } else if ident.eq_ignore_ascii_case("OR") {
+            Some(Token::Or)
+        } else if ident.eq_ignore_ascii_case("NOT") {
+            Some(Token::Not)
+        } else if ident.eq_ignore_ascii_case("BETWEEN") {
+            Some(Token::Between)
+        } else if ident.eq_ignore_ascii_case("SORT") {
+            Some(Token::Sort)
+        } else {
+            None
+        }
+        // we could add LESS, GREATER and so on...
     }
 
     fn read_numeral(&mut self) -> Option<Token> {

@@ -2,7 +2,7 @@ use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
 use std::{fmt::Display, str::FromStr};
 
-#[derive(NoUninit, AnyBitPattern, Clone, Copy, Debug)]
+#[derive(NoUninit, AnyBitPattern, Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct DateTime {}
 impl FromStr for DateTime {
