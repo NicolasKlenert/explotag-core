@@ -13,10 +13,8 @@ pub struct QueryBuilder {
     query: Query,
     // show that next item will be negated (last item was not) -> just look at last item and disallow multiple NOT one after another?.
     next_negate: bool,
-    // negation observer for tags
-    tags_negation: NegationObserver,
-    tag_connection: TriState<(usize, bool)>,
-    condition_connection: Option<usize>,
+    // save the location of the and/or connection (uf not yet set)
+    boolean_connection: TriState<usize>,
     // save the position a condition would start (dirctly after a tag)
     condition_start: Option<usize>,
     // save the positoin of the end of the condition list (directly after the last condition set)
@@ -27,10 +25,8 @@ impl Default for QueryBuilder {
     fn default() -> Self {
         Self {
             query: Query::new(),
-            tags_negation: NegationObserver::new(),
             next_negate: false,
-            tag_connection: TriState::Set,
-            condition_connection: None,
+            boolean_connection: TriState::Set,
             condition_start: None,
             condition_end: None,
         }
@@ -44,44 +40,6 @@ pub enum QueryBuilderError {
     NoTagForCondition,
     InvalidBrackets,
     InvalidNegation,
-}
-
-#[derive(Debug, Default)]
-struct NegationObserver {
-    brackets: Vec<bool>,
-    negation: bool,
-}
-
-impl NegationObserver {
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn bracket_open(&mut self, negated: bool) {
-        self.brackets.push(negated);
-        self.negation ^= negated;
-    }
-
-    pub fn bracket_close(&mut self) -> Result<(), QueryBuilderError> {
-        let negated = self
-            .brackets
-            .pop()
-            .ok_or(QueryBuilderError::InvalidBrackets)?;
-        self.negation ^= negated;
-        Ok(())
-    }
-
-    pub fn negation(&self) -> bool {
-        self.negation
-    }
-
-    pub fn clear(&mut self) {
-        self.brackets.clear();
-        self.negation = false;
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.brackets.is_empty()
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -107,10 +65,8 @@ impl QueryBuilder {
 
     fn clear(&mut self) {
         self.query.clear();
-        self.tags_negation.clear();
         self.next_negate = false;
-        self.tag_connection = TriState::Set;
-        self.condition_connection = None;
+        self.boolean_connection = TriState::Set;
         self.condition_start = None;
         self.condition_end = None;
     }
@@ -148,33 +104,26 @@ impl QueryBuilder {
     }
 
     fn check_connect_tags(&mut self) {
-        if self.tag_connection == TriState::None {
-            self.tag_connection =
-                TriState::Default((self.query.len(), self.tags_negation.negation()));
+        if self.boolean_connection == TriState::None {
+            self.boolean_connection = TriState::Default(self.query.len());
         }
     }
 
-    fn set_default_connect(&mut self) {
-        if let TriState::Default((pos, negation)) = self.tag_connection {
-            self.query.insert(
-                pos,
-                match negation {
-                    true => QueryElement::Operator(BooleanOperator::Or),
-                    false => QueryElement::Operator(BooleanOperator::And),
-                },
-            );
+    fn set_default_connect(&mut self, op: BooleanOperator) {
+        if let TriState::Default(pos) = self.boolean_connection {
+            self.query.insert(pos, QueryElement::Operator(op));
         }
     }
 
     fn tag(&mut self, tag: TagId) -> Result<(), QueryBuilderError> {
         self.end_condition_list()?;
         self.check_connect_tags();
-        self.set_default_connect();
+        self.set_default_connect(BooleanOperator::And);
         self.query.push(QueryElement::Tag(tag));
         self.condition_start = Some(self.query.len());
         self.condition_end = Some(self.query.len());
         self.next_negate = false;
-        self.tag_connection = TriState::None;
+        self.boolean_connection = TriState::None;
         Ok(())
     }
 
@@ -184,32 +133,31 @@ impl QueryBuilder {
      * PayloadCondition can be created by PayloadConditionType and a parse function.
      */
     fn condition(&mut self, cond: PayloadCondition) -> Result<(), QueryBuilderError> {
-        // self.check_connect_tags();
-        // if self.condition_end.is_none() {
-        //     return Err(QueryBuilderError::NoTagForCondition);
-        // }
-        // if self.condition_start == self.condition_end {
-        //     // first condition of tag, insert start
-        //     self.query
-        //         .insert(self.condition_start.unwrap(), QueryElement::ConditionStart);
-        //     // we also do not need a boolean connection
-        //     self.boolean_connection = false;
-        // }
-        // self.check_default_boolean_connect()?;
-        // if self.next_negate {
-        //     self.query.replace(QueryElement::Condition(cond.negate()));
-        // } else {
-        //     self.query.push(QueryElement::Condition(cond));
-        // }
-        // self.condition_end = Some(self.query.len());
-        // // and/or is now allowed
-        // self.boolean_connection = false;
+        if self.condition_end.is_none() {
+            return Err(QueryBuilderError::NoTagForCondition);
+        }
+        if self.condition_start == self.condition_end {
+            // first condition of tag, insert start
+            self.query
+                .insert(self.condition_start.unwrap(), QueryElement::ConditionStart);
+            // we also do not need a boolean connection
+            self.boolean_connection = TriState::Set;
+        }
+        self.check_connect_tags();
+        self.set_default_connect(BooleanOperator::Or);
+        if self.next_negate {
+            self.query.replace(QueryElement::Condition(cond.negate()));
+        } else {
+            self.query.push(QueryElement::Condition(cond));
+        }
+        self.condition_end = Some(self.query.len());
+        // and/or is now allowed
+        self.boolean_connection = TriState::None;
         Ok(())
     }
 
     fn bracket_open(&mut self) {
         self.check_connect_tags();
-        self.tags_negation.bracket_open(self.next_negate);
         self.next_negate = false;
         self.query.push(QueryElement::BracketOpen);
     }
@@ -219,7 +167,6 @@ impl QueryBuilder {
         if self.next_negate {
             return Err(QueryBuilderError::InvalidNegation);
         }
-        self.tags_negation.bracket_close()?;
         self.query.push(QueryElement::BracketClose);
         Ok(())
     }
@@ -237,7 +184,7 @@ impl QueryBuilder {
         if self.next_negate {
             return Err(QueryBuilderError::InvalidNegation);
         }
-        self.tag_connection = TriState::Set;
+        self.boolean_connection = TriState::Set;
         self.query
             .push(QueryElement::Operator(BooleanOperator::And));
         Ok(())
@@ -248,7 +195,7 @@ impl QueryBuilder {
         if self.next_negate {
             return Err(QueryBuilderError::InvalidNegation);
         }
-        self.tag_connection = TriState::Set;
+        self.boolean_connection = TriState::Set;
         self.query.push(QueryElement::Operator(BooleanOperator::Or));
         Ok(())
     }
@@ -257,9 +204,6 @@ impl QueryBuilder {
         self.end_condition_list()?;
         // ignore everything after that and end the query by closing brackets?
         // check if the query is valid and return afterwards if it is the case
-        if !self.tags_negation.is_empty() {
-            return Err(QueryBuilderError::InvalidBrackets);
-        }
         Ok(&self.query)
     }
 
@@ -295,6 +239,8 @@ impl QueryBuilder {
 
 #[cfg(test)]
 mod tests {
+    use crate::database::tag::{date::Date, Payload};
+
     use super::*;
 
     #[test]
@@ -308,6 +254,45 @@ mod tests {
             QueryElement::Operator(BooleanOperator::And),
             QueryElement::Tag(27.into()),
             QueryElement::ConditionEmpty,
+        ];
+        assert_eq!(*query, Query::from_iter(exptected.into_iter()))
+    }
+
+    #[test]
+    fn condition_parsing() {
+        let chain = [
+            QueryElement::Tag(5.into()),
+            QueryElement::Condition(PayloadCondition::Equal(Payload::Date(
+                Date::new(2024, 1, 1).unwrap(),
+            ))),
+            QueryElement::Condition(PayloadCondition::Equal(Payload::Date(
+                Date::new(2025, 1, 1).unwrap(),
+            ))),
+            QueryElement::Tag(27.into()),
+            QueryElement::Condition(PayloadCondition::Greater(Payload::Date(
+                Date::new(2024, 1, 1).unwrap(),
+            ))),
+        ];
+        let mut builder = QueryBuilder::new();
+        let query = builder.build(chain.into_iter()).unwrap();
+        let exptected = [
+            QueryElement::Tag(5.into()),
+            QueryElement::ConditionStart,
+            QueryElement::Condition(PayloadCondition::Equal(Payload::Date(
+                Date::new(2024, 1, 1).unwrap(),
+            ))),
+            QueryElement::Operator(BooleanOperator::Or),
+            QueryElement::Condition(PayloadCondition::Equal(Payload::Date(
+                Date::new(2025, 1, 1).unwrap(),
+            ))),
+            QueryElement::ConditionEnd,
+            QueryElement::Operator(BooleanOperator::And),
+            QueryElement::Tag(27.into()),
+            QueryElement::ConditionStart,
+            QueryElement::Condition(PayloadCondition::Greater(Payload::Date(
+                Date::new(2024, 1, 1).unwrap(),
+            ))),
+            QueryElement::ConditionEnd,
         ];
         assert_eq!(*query, Query::from_iter(exptected.into_iter()))
     }
