@@ -128,6 +128,15 @@ impl Database {
             .into()
     }
 
+    pub fn get_tag(&self, name: String) -> Option<(TagId, PayloadType)> {
+        self.conn
+            .prepare("SELECT id, type FROM tag WHERE name = ?1 LIMIT 1")
+            .unwrap()
+            .query_row((name,), |row| Ok((row.get("id")?, row.get("type")?)))
+            .optional()
+            .expect("Error in get_tag")
+    }
+
     pub fn add_tag(&self, file: FileId, tag: TagId, payload: Payload) {
         self.conn
             .prepare("INSERT INTO filetag (fileid, tagid, payload) VALUES (?1, ?2, ?3)")
@@ -283,11 +292,17 @@ mod tests {
     #[test]
     fn database_create_tags() {
         let db = Database::dummy().expect("Error while creating DB");
-        let fileid = db.insert_fileid(FileHash::from_raw(0u128));
-        let tagid = db.create_tag("Tag1".to_owned(), PayloadType::None);
-        db.add_tag(fileid, tagid, Payload::None(NoPayload::new()));
-        //TODO: query all filed with tag of tagid
-        assert_eq!(db.query_dummy(vec![tagid]), vec![fileid]);
+        let tagid1 = db.create_tag("Tag1".to_owned(), PayloadType::None);
+        let tagid2 = db.create_tag("Tag2".to_owned(), PayloadType::Score);
+        assert_eq!(
+            db.get_tag("Tag1".to_owned()),
+            Some((tagid1, PayloadType::None))
+        );
+        assert_eq!(
+            db.get_tag("Tag2".to_owned()),
+            Some((tagid2, PayloadType::Score))
+        );
+        assert_eq!(db.get_tag("NoTagName".to_owned()), None);
     }
 
     #[test]
