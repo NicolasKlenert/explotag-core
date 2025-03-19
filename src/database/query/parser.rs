@@ -1,4 +1,4 @@
-use serde_json::map::Iter;
+use crate::database::tag::manager::TagManager;
 
 /**
  * After the Lexer, we need to flatten the tokens.
@@ -12,35 +12,24 @@ use super::{
     lexer::{Lexer, Token},
 };
 
-pub struct Parser<'a> {
+pub struct Parser<'a, T> {
     lexer: Lexer<'a>,
+    tagmanager: &'a T,
 }
 
-impl<'a> Parser<'a> {
-    pub fn new(s: &'a str) -> Self {
+impl<'a, T> Parser<'a, T> {
+    pub fn new(tagmanager: &'a T, s: &'a str) -> Self {
         Parser {
             lexer: Lexer::new(s),
+            tagmanager,
         }
     }
-
-    // pub fn next_element(&mut self) -> Option<QueryElement> {
-    //     None
-    // }
-
-    // pub fn build(mut self) -> Result<Query, ()> {
-    //     while let Some(token) = self.lexer.next_token() {
-    //         // we first assume a NOT or an identifier
-    //         match token {
-    //             Token::Ident(ident) => {}
-    //             Token::Not | Token::ExistNot => {}
-    //             _ => {}
-    //         }
-    //     }
-    //     Ok(self.query)
-    // }
 }
 
-impl<'a> Iterator for Parser<'a> {
+impl<'a, T> Iterator for Parser<'a, T>
+where
+    T: TagManager,
+{
     type Item = QueryElement;
 
     fn next(&mut self) -> Option<Self::Item> {

@@ -11,7 +11,7 @@ use std::{
 
 use file::{FileHash, FileId};
 use query::{BuildSQL, StatementCreator};
-use tag::{Payload, PayloadType, TagId};
+use tag::{manager::TagManager, Payload, PayloadType, TagId};
 // use log::kv::ToValue;
 use rusqlite::{Connection, OptionalExtension, Statement, ToSql};
 
@@ -119,7 +119,7 @@ impl Database {
         }
     }
 
-    pub fn create_tag(&self, name: String, payload_type: PayloadType) -> TagId {
+    pub fn create_tag(&self, name: &str, payload_type: PayloadType) -> TagId {
         self.conn
             .prepare("INSERT INTO tag (name, type) VALUES (?1, ?2)")
             .unwrap()
@@ -128,7 +128,7 @@ impl Database {
             .into()
     }
 
-    pub fn get_tag(&self, name: String) -> Option<(TagId, PayloadType)> {
+    pub fn get_tag(&self, name: &str) -> Option<(TagId, PayloadType)> {
         self.conn
             .prepare("SELECT id, type FROM tag WHERE name = ?1 LIMIT 1")
             .unwrap()
@@ -279,6 +279,12 @@ impl Database {
     }
 }
 
+impl TagManager for Database {
+    fn get(&self, name: &str) -> Option<(TagId, PayloadType)> {
+        self.get_tag(name)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::database::tag::none::NoPayload;
@@ -292,17 +298,11 @@ mod tests {
     #[test]
     fn database_create_tags() {
         let db = Database::dummy().expect("Error while creating DB");
-        let tagid1 = db.create_tag("Tag1".to_owned(), PayloadType::None);
-        let tagid2 = db.create_tag("Tag2".to_owned(), PayloadType::Score);
-        assert_eq!(
-            db.get_tag("Tag1".to_owned()),
-            Some((tagid1, PayloadType::None))
-        );
-        assert_eq!(
-            db.get_tag("Tag2".to_owned()),
-            Some((tagid2, PayloadType::Score))
-        );
-        assert_eq!(db.get_tag("NoTagName".to_owned()), None);
+        let tagid1 = db.create_tag("Tag1", PayloadType::None);
+        let tagid2 = db.create_tag("Tag2", PayloadType::Score);
+        assert_eq!(db.get_tag("Tag1"), Some((tagid1, PayloadType::None)));
+        assert_eq!(db.get_tag("Tag2"), Some((tagid2, PayloadType::Score)));
+        assert_eq!(db.get_tag("NoTagName"), None);
     }
 
     #[test]
@@ -312,9 +312,9 @@ mod tests {
         let fileid_1 = db.insert_fileid(FileHash::from_raw(0u128));
         let fileid_2 = db.insert_fileid(FileHash::from_raw(1u128));
 
-        let tag_none_1 = db.create_tag("Tag1".to_owned(), PayloadType::None);
-        let tag_date_1 = db.create_tag("date1".to_owned(), PayloadType::Date);
-        let tag_score_1 = db.create_tag("score1".to_owned(), PayloadType::Score);
+        let tag_none_1 = db.create_tag("Tag1", PayloadType::None);
+        let tag_date_1 = db.create_tag("date1", PayloadType::Date);
+        let tag_score_1 = db.create_tag("score1", PayloadType::Score);
 
         db.add_tag(fileid_1, tag_none_1, Payload::None(NoPayload::new()));
         db.add_tag(

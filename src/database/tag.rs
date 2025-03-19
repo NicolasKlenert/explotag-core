@@ -12,6 +12,7 @@ use time::Time;
 
 pub mod date;
 pub mod datetime;
+pub mod manager;
 pub mod none;
 pub mod score;
 pub mod time;

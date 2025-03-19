@@ -3,6 +3,7 @@ use super::element::QueryElement;
 use super::operator::BooleanOperator;
 use super::parser::Parser;
 use super::Query;
+use crate::database::tag::manager::TagManager;
 use crate::database::tag::TagId;
 
 /**
@@ -71,8 +72,12 @@ impl QueryBuilder {
         self.condition_end = None;
     }
 
-    pub fn parse(&mut self, text: &str) -> Result<&Query, QueryBuilderError> {
-        self.build(Parser::new(text))
+    pub fn parse<T: TagManager>(
+        &mut self,
+        tagmanager: &T,
+        text: &str,
+    ) -> Result<&Query, QueryBuilderError> {
+        self.build(Parser::new(tagmanager, text))
     }
 
     fn build<I>(&mut self, iter: I) -> Result<&Query, QueryBuilderError>
