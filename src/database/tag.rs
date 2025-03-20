@@ -19,6 +19,7 @@ use super::query::{
 };
 
 pub mod date;
+pub mod daterange;
 pub mod datetime;
 pub mod manager;
 pub mod none;
