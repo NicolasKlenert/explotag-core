@@ -45,42 +45,44 @@ where
             return Some(Err(QueryBuilderError::MultipleComparisons));
         }
         self.current_comparison = Some(comparison);
-        self.payload(comparison)
+        // self.payload(comparison)
+        None
     }
 
     fn payload(
         &mut self,
         comparison: PayloadConditionType,
     ) -> Option<Result<PayloadCondition, QueryBuilderError>> {
-        Some(match comparison {
-            PayloadConditionType::Equal => todo!(),
-            PayloadConditionType::NotEqual => todo!(),
-            PayloadConditionType::Less => Ok(PayloadCondition::Less(
-                self.current_payload_type
-                    .parse_token(self.lexer.next_token()?, comparison.bound())?,
-            )),
-            PayloadConditionType::GreaterOrEqual => Ok(PayloadCondition::GreaterOrEqual(
-                self.current_payload_type
-                    .parse_token(self.lexer.next_token()?, comparison.bound())?,
-            )),
-            PayloadConditionType::LessOrEqual => Ok(PayloadCondition::LessOrEqual(
-                self.current_payload_type
-                    .parse_token(self.lexer.next_token()?, comparison.bound())?,
-            )),
-            PayloadConditionType::Greater => Ok(PayloadCondition::Greater(
-                self.current_payload_type
-                    .parse_token(self.lexer.next_token()?, comparison.bound())?,
-            )),
-            // INCORRECT -> we need two tokens...
-            PayloadConditionType::Between => Ok(PayloadCondition::Between(
-                self.current_payload_type
-                    .parse_token(text, QueryContextBound::Min)?,
-                self.current_payload_type
-                    .parse_token(text, QueryContextBound::Max)?,
-            )),
-            PayloadConditionType::NotBetween => todo!(),
-            PayloadConditionType::None => Ok(PayloadCondition::None),
-        })
+        todo!()
+        // Some(match comparison {
+        //     PayloadConditionType::Equal => todo!(),
+        //     PayloadConditionType::NotEqual => todo!(),
+        //     PayloadConditionType::Less => Ok(PayloadCondition::Less(
+        //         self.current_payload_type
+        //             .parse_token(self.lexer.next_token()?, comparison.bound())?,
+        //     )),
+        //     PayloadConditionType::GreaterOrEqual => Ok(PayloadCondition::GreaterOrEqual(
+        //         self.current_payload_type
+        //             .parse_token(self.lexer.next_token()?, comparison.bound())?,
+        //     )),
+        //     PayloadConditionType::LessOrEqual => Ok(PayloadCondition::LessOrEqual(
+        //         self.current_payload_type
+        //             .parse_token(self.lexer.next_token()?, comparison.bound())?,
+        //     )),
+        //     PayloadConditionType::Greater => Ok(PayloadCondition::Greater(
+        //         self.current_payload_type
+        //             .parse_token(self.lexer.next_token()?, comparison.bound())?,
+        //     )),
+        //     // INCORRECT -> we need two tokens...
+        //     PayloadConditionType::Between => Ok(PayloadCondition::Between(
+        //         self.current_payload_type
+        //             .parse_token(text, QueryContextBound::Min)?,
+        //         self.current_payload_type
+        //             .parse_token(text, QueryContextBound::Max)?,
+        //     )),
+        //     PayloadConditionType::NotBetween => todo!(),
+        //     PayloadConditionType::None => Ok(PayloadCondition::None),
+        // })
     }
 
     fn date(comparison: PayloadConditionType, date: &str) -> Option<PayloadCondition> {
@@ -105,10 +107,7 @@ where
                     Err(QueryBuilderError::InvalidTagName)
                 }
             }
-            Token::Number(number) => todo!(),
-            Token::Float(number) => todo!(),
-            Token::Date(date) => todo!(),
-            Token::Time(time) => todo!(),
+            Token::Numerical(_) => todo!(),
             Token::Colon => todo!(),
             Token::BracketOpen => todo!(),
             Token::BracketClose => todo!(),

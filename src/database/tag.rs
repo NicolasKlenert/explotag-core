@@ -101,7 +101,7 @@ impl PayloadType {
         match self {
             PayloadType::None => Ok(Payload::None(NoPayload::new())),
             PayloadType::Score => Ok(Payload::Score(Score::from_str(text)?)),
-            PayloadType::Date => Ok(Payload::Date(Date::from_str_bound(text, bound)?)),
+            // PayloadType::Date => Ok(Payload::Date(Date::from_str_bound(text, bound)?)),
             // PayloadType::Time => Ok(Payload::Time(text.parse::<Time>()?)),
             // PayloadType::DateTime => Ok(Payload::DateTime(text.parse::<DateTime>()?)),
             _ => todo!(),
@@ -113,25 +113,26 @@ impl PayloadType {
         token: Token,
         bound: QueryContextBound,
     ) -> Result<Payload, QueryBuilderError> {
-        match self {
-            PayloadType::None => Err(QueryBuilderError::InvalidPayload),
-            PayloadType::Score => {
-                if let Token::Float(number) = token {
-                    Ok(Payload::Score(Score::with_rating(number)))
-                } else {
-                    Err(QueryBuilderError::InvalidPayload)
-                }
-            }
-            PayloadType::Date => {
-                if let Token::Date(s) = token {
-                    Ok(Payload::Date(Date::from_str_bound(s, bound)?))
-                } else {
-                    Err(QueryBuilderError::InvalidPayload)
-                }
-            }
-            PayloadType::Time => todo!(),
-            PayloadType::DateTime => todo!(),
-        }
+        todo!()
+        // match self {
+        //     PayloadType::None => Err(QueryBuilderError::InvalidPayload),
+        //     PayloadType::Score => {
+        //         if let Token::Float(number) = token {
+        //             Ok(Payload::Score(Score::with_rating(number)))
+        //         } else {
+        //             Err(QueryBuilderError::InvalidPayload)
+        //         }
+        //     }
+        //     PayloadType::Date => {
+        //         if let Token::Date(s) = token {
+        //             Ok(Payload::Date(Date::from_str_bound(s, bound)?))
+        //         } else {
+        //             Err(QueryBuilderError::InvalidPayload)
+        //         }
+        //     }
+        //     PayloadType::Time => todo!(),
+        //     PayloadType::DateTime => todo!(),
+        // }
     }
 
     /**

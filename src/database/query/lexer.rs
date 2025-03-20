@@ -1,4 +1,4 @@
-use std::{iter::Peekable, str::Chars};
+use super::seeker::SubStringSeeker;
 
 /**
  * The Lexer parses the input into tokens, the tokens are hereby simple identifiers/numbers/keywords for which we don't need any database context.
@@ -6,18 +6,14 @@ use std::{iter::Peekable, str::Chars};
  *
  */
 pub struct Lexer<'a> {
-    // Has the string it "iterates" through (token by token) as an iterator of chars
-    chars: Peekable<Chars<'a>>,
-    buffer: String,
+    // For simplicity (and because it is hard otherwise), we use chars (utf-8) and save them (one allocation is fine)
+    seeker: SubStringSeeker<'a>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Token<'a> {
-    Ident(&'a str),
-    Number(u64),
-    Float(f64),
-    Date(&'a str),
-    Time(&'a str),
+    Ident(&'a str), // still contains the escapding characters, must still be removed (\ and ")
+    Numerical(&'a str),
     Colon,
     BracketOpen,
     BracketClose,
@@ -38,78 +34,93 @@ pub enum Token<'a> {
 }
 
 impl<'a> Lexer<'a> {
-    pub fn new(s: &str) -> Lexer<'_> {
+    pub fn new(text: &str) -> Lexer<'_> {
         Lexer {
-            chars: s.chars().peekable(),
-            buffer: String::new(),
+            seeker: SubStringSeeker::new(text),
         }
     }
 
+    pub fn parse(text: &str) -> Vec<Token> {
+        let mut vec = Vec::new();
+        let mut lexer = Lexer::new(text);
+        while let Some(token) = lexer.next_token() {
+            vec.push(token);
+        }
+        vec
+    }
+
+    pub fn collect(mut self) -> Vec<Token<'a>> {
+        let mut vec = Vec::new();
+        while let Some(token) = self.next_token() {
+            vec.push(token);
+        }
+        vec
+    }
+
     /**
-     *  Get the next Token. Previous Tokens are not valid anymore.
+     *  Get the next Token.
      *
      *  Chars in the first march statement are not allowed for identifiers as the first char in the word!
      *  The method Lexer::ident_chars shows which chars are allowed in the middle of the identifier!
      */
-    pub fn next_token(&mut self) -> Option<Token> {
-        self.buffer.clear();
+    pub fn next_token(&mut self) -> Option<Token<'a>> {
         // trim whitespace
-        while self.chars.peek()?.is_whitespace() {
-            self.chars.next();
+        while self.seeker.peek()?.is_whitespace() {
+            self.seeker.seek();
         }
+        self.seeker.discard();
 
-        Some(match self.chars.peek()? {
-            // c if c.is_whitespace() => self.read_whitespace(),
+        Some(match self.seeker.seek()? {
             '0'..='9' => self.read_numeral()?,
             ':' => {
-                self.chars.next();
+                self.seeker.discard();
                 Token::Colon
             }
             '(' => {
-                self.chars.next();
+                self.seeker.discard();
                 Token::BracketOpen
             }
             ')' => {
-                self.chars.next();
+                self.seeker.discard();
                 Token::BracketClose
             }
             '-' => {
-                self.chars.next();
+                self.seeker.discard();
                 Token::ExistNot
             }
             '!' => {
-                self.chars.next();
-                if self.conditional_consume('=') {
+                self.seeker.consume();
+                if self.seeker.discard_if('=') {
                     Token::NotEqual
                 } else {
                     Token::Not
                 }
             }
             '&' => {
-                self.chars.next();
+                self.seeker.discard();
                 Token::And
             }
             '|' => {
-                self.chars.next();
+                self.seeker.discard();
                 Token::Or
             }
             '=' => {
-                self.chars.next();
+                self.seeker.discard();
                 Token::Equal
             }
             '<' => {
-                self.chars.next();
-                if self.conditional_consume('=') {
+                self.seeker.discard();
+                if self.seeker.discard_if('=') {
                     Token::LessOrEqual
-                } else if self.conditional_consume('>') {
+                } else if self.seeker.discard_if('>') {
                     Token::NotEqual
                 } else {
                     Token::Less
                 }
             }
             '>' => {
-                self.chars.next();
-                if self.conditional_consume('=') {
+                self.seeker.discard();
+                if self.seeker.discard_if('=') {
                     Token::GreaterOrEqual
                 } else {
                     Token::Greater
@@ -119,53 +130,34 @@ impl<'a> Lexer<'a> {
         })
     }
 
-    /**
-     * Set current char into buffer or return None if we are at the end.
-     */
-    fn advance(&mut self) -> Option<char> {
-        let char = self.chars.next();
-        if let Some(c) = char {
-            self.buffer.push(c);
-        }
-        char
-    }
-
-    fn conditional_consume(&mut self, c: char) -> bool {
-        if Some(&c) == self.chars.peek() {
-            self.chars.next();
-            true
-        } else {
-            false
-        }
-    }
-
-    fn read_ident(&mut self) -> Token {
+    fn read_ident(&mut self) -> Token<'a> {
         let mut inquote = false;
-        while let Some(c) = self.chars.peek() {
-            if *c == '"' {
+        while let Some(c) = self.seeker.peek() {
+            if c == '"' {
                 inquote = !inquote;
-                self.chars.next();
+                self.seeker.seek();
                 continue;
             }
-            if *c == '\\' {
-                // consume current and save next token
-                self.chars.next();
-                self.advance();
+            if c == '\\' {
+                self.seeker.seek();
+                // always take next char
+                self.seeker.seek();
                 continue;
             }
             if !inquote && !Lexer::ident_char(c) {
                 break;
             }
-            self.advance();
+            self.seeker.seek();
         }
         // we now have the identifier in the buffer, check if it is a keyword
-        Lexer::keyword(&self.buffer).unwrap_or(Token::Ident(&self.buffer))
+        let ident = self.seeker.consume();
+        Lexer::keyword(ident).unwrap_or(Token::Ident(ident))
     }
 
     /**
      * Check if the string is a reserved keyword.
      */
-    fn keyword(ident: &str) -> Option<Token> {
+    fn keyword(ident: &str) -> Option<Token<'a>> {
         // hand written switch statement (trie) is best, but for now just check all keywords one after another
         if ident.eq_ignore_ascii_case("AND") {
             Some(Token::And)
@@ -183,40 +175,20 @@ impl<'a> Lexer<'a> {
         // we could add LESS, GREATER and so on... but would need to check the next ident also (probably...)
     }
 
-    fn read_numeral(&mut self) -> Option<Token> {
-        let mut float = false;
-        let mut date = false;
-        let mut time = false;
+    fn read_numeral(&mut self) -> Option<Token<'a>> {
+        const ALLOWED_SPECIALS: [char; 4] = ['.', '-', ':', '_'];
 
-        while let Some(c) = self.chars.peek() {
-            if *c == '.' {
-                float = true;
-            } else if *c == '-' {
-                date = true;
-            } else if *c == ':' {
-                time = true;
-            } else if !c.is_numeric() && *c != '_' {
-                break;
-            }
-            self.advance();
+        let mut current = self.seeker.peek()?;
+        while current.is_numeric() || ALLOWED_SPECIALS.contains(&current) {
+            self.seeker.seek()?;
+            current = self.seeker.peek()?;
         }
-
-        // parse buffer
-        if date {
-            Some(Token::Date(&self.buffer))
-        } else if time {
-            Some(Token::Time(&self.buffer))
-        } else if float {
-            let number = self.buffer.parse().ok()?;
-            Some(Token::Float(number))
-        } else {
-            let number = self.buffer.parse().ok()?;
-            Some(Token::Number(number))
-        }
+        Some(Token::Numerical(self.seeker.consume()))
     }
 
-    fn ident_char(c: &char) -> bool {
-        c.is_alphanumeric() || *c == ':' || *c == '_' || *c == '-'
+    fn ident_char(c: char) -> bool {
+        const BREAKPOINTS: [char; 7] = ['!', '&', '|', '=', '<', '>', ' '];
+        !BREAKPOINTS.contains(&c)
     }
 }
 
@@ -229,10 +201,10 @@ mod tests {
         let input = "author:name key:va\\&lue complex:\"This is a test\"";
         let mut lexer = Lexer::new(input);
         assert_eq!(lexer.next_token(), Some(Token::Ident("author:name")));
-        assert_eq!(lexer.next_token(), Some(Token::Ident("key:va&lue")));
+        assert_eq!(lexer.next_token(), Some(Token::Ident("key:va\\&lue")));
         assert_eq!(
             lexer.next_token(),
-            Some(Token::Ident("complex:This is a test"))
+            Some(Token::Ident("complex:\"This is a test\""))
         );
         assert_eq!(lexer.next_token(), None);
     }
@@ -243,7 +215,7 @@ mod tests {
         let mut lexer = Lexer::new(input);
         assert_eq!(lexer.next_token(), Some(Token::Ident("score")));
         assert_eq!(lexer.next_token(), Some(Token::Equal));
-        assert_eq!(lexer.next_token(), Some(Token::Number(500)));
+        assert_eq!(lexer.next_token(), Some(Token::Numerical("500")));
 
         assert_eq!(lexer.next_token(), Some(Token::And));
         assert_eq!(lexer.next_token(), Some(Token::Ident("author:me")));

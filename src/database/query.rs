@@ -10,6 +10,7 @@ mod element;
 pub mod lexer;
 mod operator;
 mod parser;
+pub mod seeker;
 mod statement;
 
 pub trait BuildSQL {
