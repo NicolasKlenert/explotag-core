@@ -5,13 +5,13 @@ use std::{fmt::Display, str::FromStr};
 #[derive(NoUninit, AnyBitPattern, Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct DateTime {}
-impl FromStr for DateTime {
-    type Err = ();
+// impl FromStr for DateTime {
+//     type Err = ();
 
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        todo!()
-    }
-}
+//     fn from_str(s: &str) -> Result<Self, Self::Err> {
+//         todo!()
+//     }
+// }
 impl FromRaw for DateTime {
     fn validate(&self) -> bool {
         todo!()

@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use bytemuck::PodCastError;
 use date::Date;
 use datetime::DateTime;
@@ -9,6 +11,12 @@ use rusqlite::{
 use score::Score;
 use strum::EnumDiscriminants;
 use time::Time;
+
+use super::query::{
+    builder::QueryBuilderError,
+    condition::{PayloadCondition, PayloadConditionType, QueryContextBound},
+    lexer::Token,
+};
 
 pub mod date;
 pub mod datetime;
@@ -44,6 +52,28 @@ pub trait ToRaw: Sized + bytemuck::NoUninit {
     }
 }
 
+pub trait RangedFromStr: Sized {
+    fn from_str_min(s: &str) -> Result<Self, QueryBuilderError>;
+    fn from_str_max(s: &str) -> Result<Self, QueryBuilderError>;
+
+    fn from_str_bound(s: &str, bound: QueryContextBound) -> Result<Self, QueryBuilderError> {
+        match bound {
+            QueryContextBound::Min => Self::from_str_min(s),
+            QueryContextBound::Max => Self::from_str_max(s),
+            _ => unreachable!(),
+        }
+    }
+}
+
+// Not possible
+// impl<T: RangedFromStr> FromStr for T {
+//     type Err = T::Err;
+
+//     fn from_str(s: &str) -> Result<Self, Self::Err> {
+//         T::from_str_min(s)
+//     }
+// }
+
 #[derive(Debug, EnumDiscriminants, PartialEq, Eq)]
 #[strum_discriminants(name(PayloadType))]
 pub enum Payload {
@@ -54,11 +84,6 @@ pub enum Payload {
     DateTime(DateTime),
 }
 
-pub struct Tag {
-    pub id: TagId,
-    pub payload: Payload,
-}
-
 impl PayloadType {
     /**
      * Try to parse a string to the specified Payload.
@@ -67,21 +92,54 @@ impl PayloadType {
      *
      * ALSO: instead of only parsing, we also get some QueryContext
      */
-    pub fn parse(&self, text: Option<String>) -> Result<Payload, ()> {
-        // check if text is none and payload none, otherwise return error
-        if let Some(text) = text {
-            match self {
-                PayloadType::None => Err(()),
-                PayloadType::Score => Ok(Payload::Score(text.parse::<Score>()?)),
-                PayloadType::Date => Ok(Payload::Date(text.parse::<Date>()?)),
-                PayloadType::Time => Ok(Payload::Time(text.parse::<Time>()?)),
-                PayloadType::DateTime => Ok(Payload::DateTime(text.parse::<DateTime>()?)),
+    pub fn parse(
+        &self,
+        text: &str,
+        bound: QueryContextBound,
+    ) -> Result<Payload, QueryBuilderError> {
+        match self {
+            PayloadType::None => Ok(Payload::None(NoPayload::new())),
+            PayloadType::Score => Ok(Payload::Score(Score::from_str(text)?)),
+            PayloadType::Date => Ok(Payload::Date(Date::from_str_bound(text, bound)?)),
+            // PayloadType::Time => Ok(Payload::Time(text.parse::<Time>()?)),
+            // PayloadType::DateTime => Ok(Payload::DateTime(text.parse::<DateTime>()?)),
+            _ => todo!(),
+        }
+    }
+
+    pub fn parse_token(
+        &self,
+        token: Token,
+        bound: QueryContextBound,
+    ) -> Result<Payload, QueryBuilderError> {
+        match self {
+            PayloadType::None => Err(QueryBuilderError::InvalidPayload),
+            PayloadType::Score => {
+                if let Token::Float(number) = token {
+                    Ok(Payload::Score(Score::with_rating(number)))
+                } else {
+                    Err(QueryBuilderError::InvalidPayload)
+                }
             }
-        } else {
-            match self {
-                PayloadType::None => Ok(Payload::None(NoPayload::new())),
-                _ => Err(()),
+            PayloadType::Date => {
+                if let Token::Date(s) = token {
+                    Ok(Payload::Date(Date::from_str_bound(s, bound)?))
+                } else {
+                    Err(QueryBuilderError::InvalidPayload)
+                }
             }
+            PayloadType::Time => todo!(),
+            PayloadType::DateTime => todo!(),
+        }
+    }
+
+    /**
+     * Does it act range-like like date? Yes if we need a from_str_bound method, No if a from_str is enough.
+     */
+    pub fn range_like(&self) -> bool {
+        match self {
+            PayloadType::Score => true,
+            _ => false,
         }
     }
 
@@ -104,13 +162,6 @@ impl PayloadType {
 }
 
 impl Payload {
-    /**
-     * Try to parse a string to the specified Payload.
-     */
-    pub fn from_str(payload_type: PayloadType, text: Option<String>) -> Result<Self, ()> {
-        payload_type.parse(text)
-    }
-
     pub fn from_blob(payload_type: PayloadType, blob: &[u8]) -> Result<Self, TagError> {
         payload_type.with_raw(blob)
     }

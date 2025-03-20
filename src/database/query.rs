@@ -4,10 +4,10 @@ use element::QueryElement;
 use operator::BooleanOperator;
 pub use statement::StatementCreator;
 
-mod builder;
-mod condition;
+pub mod builder;
+pub mod condition;
 mod element;
-mod lexer;
+pub mod lexer;
 mod operator;
 mod parser;
 mod statement;
@@ -145,11 +145,11 @@ impl Query {
 
 impl BuildSQL for Query {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
-        inserter.insert_text("SELECT DISTINCT t1.fileid");
+        inserter.insert_text("SELECT DISTINCT id");
         if let Some(id) = self.sort.as_ref() {
-            inserter.insert_one(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.fileid AND tsort.tagid = ? LIMIT 1) AS sorting_payload", id);
+            inserter.insert_one(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload", id);
         }
-        inserter.insert_text(" FROM filetag t1");
+        inserter.insert_text(" FROM file t1");
         if !self.conditions.is_empty() {
             inserter.insert_text(" WHERE EXISTS ");
             for element in &self.conditions {

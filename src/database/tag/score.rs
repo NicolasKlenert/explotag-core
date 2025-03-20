@@ -1,3 +1,5 @@
+use crate::database::query::builder::QueryBuilderError;
+
 use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
 use skillratings::glicko2::Glicko2Rating;
@@ -47,7 +49,7 @@ impl Score {
 }
 
 impl FromStr for Score {
-    type Err = ();
+    type Err = QueryBuilderError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         todo!()

@@ -1,4 +1,6 @@
-use super::{FromRaw, ToRaw};
+use crate::database::query::builder::QueryBuilderError;
+
+use super::{FromRaw, RangedFromStr, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
 use std::{fmt::Display, str::FromStr};
 
@@ -34,13 +36,22 @@ impl Date {
     }
 }
 
-impl FromStr for Date {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
+impl RangedFromStr for Date {
+    fn from_str_min(s: &str) -> Result<Self, QueryBuilderError> {
+        todo!()
+    }
+    fn from_str_max(s: &str) -> Result<Self, QueryBuilderError> {
         todo!()
     }
 }
+
+// impl FromStr for Date {
+//     type Err = ();
+
+//     fn from_str(s: &str) -> Result<Self, Self::Err> {
+//         todo!()
+//     }
+// }
 
 impl Display for Date {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

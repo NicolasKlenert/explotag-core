@@ -357,7 +357,7 @@ mod tests {
         // -- Condition Group 3: (tag_id_5, payload_5)
         // EXISTS (SELECT 1 FROM your_table t5 WHERE t5.file_id = t1.file_id AND t5.tag_id = tag_id_5 AND t5.payload = payload_5);
 
-        let sql = "SELECT DISTINCT fileid FROM filetag t1 WHERE EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.fileid AND t2.tagid = ?1 AND t2.payload = ?2) AND EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.fileid AND t2.tagid = ?3 and t2.payload = ?4)";
+        let sql = "SELECT DISTINCT id FROM file t1 WHERE EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?1 AND t2.payload = ?2) AND EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?3 and t2.payload = ?4)";
         let params = (
             tag_score_1,
             Payload::Score(Score::with_rating(1300.0)),

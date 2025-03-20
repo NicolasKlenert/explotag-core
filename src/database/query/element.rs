@@ -1,10 +1,7 @@
 use crate::database::tag::TagId;
 
 use super::{
-    condition::{PayloadCondition, QueryCondition},
-    operator::BooleanOperator,
-    statement::StatementCreator,
-    BuildSQL,
+    condition::PayloadCondition, operator::BooleanOperator, statement::StatementCreator, BuildSQL,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -26,7 +23,7 @@ impl BuildSQL for QueryElement {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
         match self {
             QueryElement::Tag(tag) => inserter.insert_one(
-                " EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.fileid AND t2.tagid = ?",
+                " EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?",
                 tag,
             ),
             QueryElement::ConditionEmpty => inserter.insert_char(')'),
@@ -63,6 +60,6 @@ mod tests {
         for element in &elements {
             element.build_sql(&mut creator);
         }
-        assert_eq!(creator.sql(), " EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.fileid AND t2.tagid = ?) AND EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.fileid AND t2.tagid = ? AND ( t2.payload = ?))");
+        assert_eq!(creator.sql(), " EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?) AND EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ? AND ( t2.payload = ?))");
     }
 }

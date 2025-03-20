@@ -1,5 +1,5 @@
-use super::{statement::StatementCreator, BuildSQL};
-use crate::database::tag::{Payload, TagId};
+use super::{builder::QueryBuilderError, statement::StatementCreator, BuildSQL};
+use crate::database::tag::{Payload, PayloadType, TagId};
 use strum::EnumDiscriminants;
 
 #[derive(Debug, EnumDiscriminants, PartialEq, Eq)]
@@ -63,15 +63,6 @@ impl PayloadConditionType {
             PayloadConditionType::None => QueryContextBound::None,
         }
     }
-
-    /**
-     * Try to parse a string to the specified PayloadCondition.
-     *
-     * TODO: Replace the empty error with an error type which makes sense
-     */
-    pub fn parse(&self, text: String) -> Result<PayloadCondition, ()> {
-        todo!()
-    }
 }
 
 impl BuildSQL for PayloadCondition {
@@ -103,34 +94,6 @@ impl BuildSQL for PayloadCondition {
             }
             PayloadCondition::None => {}
         }
-    }
-}
-
-#[derive(Debug)]
-pub struct QueryCondition {
-    tag: TagId,
-    condition: PayloadCondition,
-}
-
-impl QueryCondition {
-    pub fn new(tag: TagId) -> Self {
-        QueryCondition {
-            tag,
-            condition: PayloadCondition::None,
-        }
-    }
-    pub fn condition(&mut self, cond: PayloadCondition) {
-        self.condition = cond;
-    }
-}
-
-impl BuildSQL for QueryCondition {
-    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
-        inserter.insert_one(
-            "SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.fileid AND t2.tagid = ?",
-            &self.tag,
-        );
-        self.condition.build_sql(inserter);
     }
 }
 

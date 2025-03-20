@@ -14,8 +14,8 @@ pub struct Lexer<'a> {
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Token<'a> {
     Ident(&'a str),
-    Number(u32),
-    Float(f32),
+    Number(u64),
+    Float(f64),
     Date(&'a str),
     Time(&'a str),
     Colon,
@@ -26,8 +26,11 @@ pub enum Token<'a> {
     And,
     Or,
     Equal,
+    NotEqual,
     Less,
+    LessOrEqual,
     Greater,
+    GreaterOrEqual,
     Between,
     Sort,
     // SortAsc(&'a str),  // sort with the specified tag (sort:score OR sort<score) -> we allow Token::Sort, Token::Colon, Token::Ident
@@ -76,7 +79,11 @@ impl<'a> Lexer<'a> {
             }
             '!' => {
                 self.chars.next();
-                Token::Not
+                if self.conditional_consume('=') {
+                    Token::NotEqual
+                } else {
+                    Token::Not
+                }
             }
             '&' => {
                 self.chars.next();
@@ -92,11 +99,21 @@ impl<'a> Lexer<'a> {
             }
             '<' => {
                 self.chars.next();
-                Token::Less
+                if self.conditional_consume('=') {
+                    Token::LessOrEqual
+                } else if self.conditional_consume('>') {
+                    Token::NotEqual
+                } else {
+                    Token::Less
+                }
             }
             '>' => {
                 self.chars.next();
-                Token::Greater
+                if self.conditional_consume('=') {
+                    Token::GreaterOrEqual
+                } else {
+                    Token::Greater
+                }
             }
             _ => self.read_ident(),
         })
@@ -111,6 +128,15 @@ impl<'a> Lexer<'a> {
             self.buffer.push(c);
         }
         char
+    }
+
+    fn conditional_consume(&mut self, c: char) -> bool {
+        if Some(&c) == self.chars.peek() {
+            self.chars.next();
+            true
+        } else {
+            false
+        }
     }
 
     fn read_ident(&mut self) -> Token {
@@ -154,7 +180,7 @@ impl<'a> Lexer<'a> {
         } else {
             None
         }
-        // we could add LESS, GREATER and so on...
+        // we could add LESS, GREATER and so on... but would need to check the next ident also (probably...)
     }
 
     fn read_numeral(&mut self) -> Option<Token> {

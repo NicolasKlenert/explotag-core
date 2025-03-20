@@ -1,4 +1,4 @@
-use super::condition::{PayloadCondition, QueryCondition};
+use super::condition::PayloadCondition;
 use super::element::QueryElement;
 use super::operator::BooleanOperator;
 use super::parser::Parser;
@@ -41,6 +41,10 @@ pub enum QueryBuilderError {
     NoTagForCondition,
     InvalidBrackets,
     InvalidNegation,
+    InvalidTagName,
+    MultipleComparisons,
+    InvalidPayload,
+    // UnexptectedEnd,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -82,11 +86,11 @@ impl QueryBuilder {
 
     fn build<I>(&mut self, iter: I) -> Result<&Query, QueryBuilderError>
     where
-        I: Iterator<Item = QueryElement>,
+        I: Iterator<Item = Result<QueryElement, QueryBuilderError>>,
     {
         self.clear();
         for element in iter {
-            match element {
+            match element? {
                 QueryElement::Tag(tag) => self.tag(tag)?,
                 QueryElement::ConditionEmpty => return Err(QueryBuilderError::MarkerTraitFound),
                 QueryElement::ConditionStart => return Err(QueryBuilderError::MarkerTraitFound),
@@ -252,7 +256,7 @@ mod tests {
     fn tag_parsing() {
         let chain = [QueryElement::Tag(5.into()), QueryElement::Tag(27.into())];
         let mut builder = QueryBuilder::new();
-        let query = builder.build(chain.into_iter()).unwrap();
+        let query = builder.build(chain.into_iter().map(|e| Ok(e))).unwrap();
         let exptected = [
             QueryElement::Tag(5.into()),
             QueryElement::ConditionEmpty,
@@ -279,7 +283,7 @@ mod tests {
             ))),
         ];
         let mut builder = QueryBuilder::new();
-        let query = builder.build(chain.into_iter()).unwrap();
+        let query = builder.build(chain.into_iter().map(|e| Ok(e))).unwrap();
         let exptected = [
             QueryElement::Tag(5.into()),
             QueryElement::ConditionStart,
