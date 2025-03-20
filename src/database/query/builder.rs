@@ -81,7 +81,8 @@ impl QueryBuilder {
         tagmanager: &T,
         text: &str,
     ) -> Result<&Query, QueryBuilderError> {
-        self.build(Parser::new(tagmanager, text))
+        // self.build(Parser::new(tagmanager, text))
+        todo!()
     }
 
     fn build<I>(&mut self, iter: I) -> Result<&Query, QueryBuilderError>

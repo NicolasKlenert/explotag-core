@@ -16,7 +16,7 @@ use crate::database::tag::{manager::TagManager, Payload, PayloadType};
  */
 
 pub struct Parser<'a, T> {
-    lexer: Lexer<'a>,
+    // lexer: Lexer<'a>,
     tagmanager: &'a T,
     current_payload_type: PayloadType,
     current_comparison: Option<PayloadConditionType>,
@@ -25,7 +25,7 @@ pub struct Parser<'a, T> {
 impl<'a, T> Parser<'a, T> {
     pub fn new(tagmanager: &'a T, s: &'a str) -> Self {
         Parser {
-            lexer: Lexer::new(s),
+            // lexer: Lexer::new(s),
             tagmanager,
             current_payload_type: PayloadType::None,
             current_comparison: None,
@@ -87,42 +87,5 @@ where
 
     fn date(comparison: PayloadConditionType, date: &str) -> Option<PayloadCondition> {
         todo!()
-    }
-}
-
-impl<'a, T> Iterator for Parser<'a, T>
-where
-    T: TagManager,
-{
-    type Item = Result<QueryElement, QueryBuilderError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        Some(match self.lexer.next_token()? {
-            Token::Ident(name) => {
-                let result = self.tagmanager.get(name);
-                if let Some((tagid, payload)) = result {
-                    self.current_payload_type = payload;
-                    Ok(QueryElement::Tag(tagid))
-                } else {
-                    Err(QueryBuilderError::InvalidTagName)
-                }
-            }
-            Token::Numerical(_) => todo!(),
-            Token::Colon => todo!(),
-            Token::BracketOpen => todo!(),
-            Token::BracketClose => todo!(),
-            Token::Not => todo!(),
-            Token::ExistNot => todo!(),
-            Token::And => todo!(),
-            Token::Or => todo!(),
-            Token::Equal => self.condition(PayloadConditionType::Equal)?,
-            Token::NotEqual => self.condition(PayloadConditionType::NotEqual)?,
-            Token::Less => self.condition(PayloadConditionType::Less)?,
-            Token::LessOrEqual => self.condition(PayloadConditionType::LessOrEqual)?,
-            Token::Greater => self.condition(PayloadConditionType::Greater)?,
-            Token::GreaterOrEqual => self.condition(PayloadConditionType::GreaterOrEqual)?,
-            Token::Between => self.condition(PayloadConditionType::Between)?,
-            Token::Sort => todo!(),
-        })
     }
 }

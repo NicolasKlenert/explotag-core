@@ -1,0 +1,209 @@
+pub mod reader;
+pub mod seeker;
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Ascii {
+    Null = 0,
+    StartOfHeading = 1,
+    StartOfText = 2,
+    EndOfText = 3,
+    EndOfTransmission = 4,
+    Enquiry = 5,
+    Acknowledge = 6,
+    Bell = 7,
+    Backspace = 8,
+    CharacterTabulation = 9,
+    LineFeed = 10,
+    LineTabulation = 11,
+    FormFeed = 12,
+    CarriageReturn = 13,
+    ShiftOut = 14,
+    ShiftIn = 15,
+    DataLinkEscape = 16,
+    DeviceControlOne = 17,
+    DeviceControlTwo = 18,
+    DeviceControlThree = 19,
+    DeviceControlFour = 20,
+    NegativeAcknowledge = 21,
+    SynchronousIdle = 22,
+    EndOfTransmissionBlock = 23,
+    Cancel = 24,
+    EndOfMedium = 25,
+    Substitute = 26,
+    Escape = 27,
+    InformationSeparatorFour = 28,
+    InformationSeparatorThree = 29,
+    InformationSeparatorTwo = 30,
+    InformationSeparatorOne = 31,
+    Space = 32,
+    ExclamationMark = 33,
+    QuotationMark = 34,
+    NumberSign = 35,
+    DollarSign = 36,
+    PercentSign = 37,
+    Ampersand = 38,
+    Apostrophe = 39,
+    LeftParenthesis = 40,
+    RightParenthesis = 41,
+    Asterisk = 42,
+    PlusSign = 43,
+    Comma = 44,
+    HyphenMinus = 45,
+    FullStop = 46,
+    Solidus = 47,
+    Digit0 = 48,
+    Digit1 = 49,
+    Digit2 = 50,
+    Digit3 = 51,
+    Digit4 = 52,
+    Digit5 = 53,
+    Digit6 = 54,
+    Digit7 = 55,
+    Digit8 = 56,
+    Digit9 = 57,
+    Colon = 58,
+    Semicolon = 59,
+    LessThanSign = 60,
+    EqualsSign = 61,
+    GreaterThanSign = 62,
+    QuestionMark = 63,
+    CommercialAt = 64,
+    CapitalA = 65,
+    CapitalB = 66,
+    CapitalC = 67,
+    CapitalD = 68,
+    CapitalE = 69,
+    CapitalF = 70,
+    CapitalG = 71,
+    CapitalH = 72,
+    CapitalI = 73,
+    CapitalJ = 74,
+    CapitalK = 75,
+    CapitalL = 76,
+    CapitalM = 77,
+    CapitalN = 78,
+    CapitalO = 79,
+    CapitalP = 80,
+    CapitalQ = 81,
+    CapitalR = 82,
+    CapitalS = 83,
+    CapitalT = 84,
+    CapitalU = 85,
+    CapitalV = 86,
+    CapitalW = 87,
+    CapitalX = 88,
+    CapitalY = 89,
+    CapitalZ = 90,
+    LeftSquareBracket = 91,
+    ReverseSolidus = 92,
+    RightSquareBracket = 93,
+    CircumflexAccent = 94,
+    LowLine = 95,
+    GraveAccent = 96,
+    SmallA = 97,
+    SmallB = 98,
+    SmallC = 99,
+    SmallD = 100,
+    SmallE = 101,
+    SmallF = 102,
+    SmallG = 103,
+    SmallH = 104,
+    SmallI = 105,
+    SmallJ = 106,
+    SmallK = 107,
+    SmallL = 108,
+    SmallM = 109,
+    SmallN = 110,
+    SmallO = 111,
+    SmallP = 112,
+    SmallQ = 113,
+    SmallR = 114,
+    SmallS = 115,
+    SmallT = 116,
+    SmallU = 117,
+    SmallV = 118,
+    SmallW = 119,
+    SmallX = 120,
+    SmallY = 121,
+    SmallZ = 122,
+    LeftCurlyBracket = 123,
+    VerticalLine = 124,
+    RightCurlyBracket = 125,
+    Tilde = 126,
+    Delete = 127,
+}
+
+impl Ascii {
+    /// Creates an ascii character from the byte `b`,
+    /// or returns `None` if it's too large.
+    #[inline]
+    pub const fn from_u8(b: u8) -> Option<Self> {
+        if b <= 127 {
+            // SAFETY: Just checked that `b` is in-range
+            Some(unsafe { Self::from_u8_unchecked(b) })
+        } else {
+            None
+        }
+    }
+
+    /// Creates an ASCII character from the byte `b`,
+    /// without checking whether it's valid.
+    ///
+    /// # Safety
+    ///
+    /// `b` must be in `0..=127`, or else this is UB.
+    #[inline]
+    pub const unsafe fn from_u8_unchecked(b: u8) -> Self {
+        // SAFETY: Our safety precondition is that `b` is in-range.
+        unsafe { std::mem::transmute(b) }
+    }
+
+    pub fn is_whitespace(&self) -> bool {
+        match self {
+            Ascii::CharacterTabulation
+            | Ascii::LineFeed
+            | Ascii::LineTabulation
+            | Ascii::FormFeed
+            | Ascii::CarriageReturn
+            | Ascii::Space => true,
+            _ => false,
+        }
+    }
+
+    pub fn is_numeric(&self) -> bool {
+        match self {
+            Ascii::Digit0
+            | Ascii::Digit1
+            | Ascii::Digit2
+            | Ascii::Digit3
+            | Ascii::Digit4
+            | Ascii::Digit5
+            | Ascii::Digit6
+            | Ascii::Digit7
+            | Ascii::Digit8
+            | Ascii::Digit9
+            | Ascii::Colon
+            | Ascii::HyphenMinus
+            | Ascii::FullStop
+            | Ascii::LowLine => true,
+            _ => false,
+        }
+    }
+
+    pub fn is_digit(&self) -> bool {
+        match self {
+            Ascii::Digit0
+            | Ascii::Digit1
+            | Ascii::Digit2
+            | Ascii::Digit3
+            | Ascii::Digit4
+            | Ascii::Digit5
+            | Ascii::Digit6
+            | Ascii::Digit7
+            | Ascii::Digit8
+            | Ascii::Digit9 => true,
+            _ => false,
+        }
+    }
+}

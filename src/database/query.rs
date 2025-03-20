@@ -4,13 +4,13 @@ use element::QueryElement;
 use operator::BooleanOperator;
 pub use statement::StatementCreator;
 
+pub mod ascii;
 pub mod builder;
 pub mod condition;
 mod element;
 pub mod lexer;
 mod operator;
 mod parser;
-pub mod seeker;
 mod statement;
 
 pub trait BuildSQL {
