@@ -66,7 +66,7 @@ impl Lexer {
             | Ascii::Digit6
             | Ascii::Digit7
             | Ascii::Digit8
-            | Ascii::Digit9 => Self::read_numeral(seeker)?,
+            | Ascii::Digit9 => Self::read_numeral(seeker),
             Ascii::Colon => {
                 seeker.discard();
                 Token::Colon
@@ -181,14 +181,14 @@ impl Lexer {
         // we could add LESS, GREATER and so on... but would need to check the next ident also (probably...)
     }
 
-    fn read_numeral(seeker: &mut AsciiSeeker) -> Option<Token> {
-        while seeker.current()?.is_numeric() {
+    fn read_numeral(seeker: &mut AsciiSeeker) -> Token {
+        while seeker.current().is_some_and(|ascii| ascii.is_numeric()) {
             seeker.next();
         }
-        Some(Token::Numerical(
+        Token::Numerical(
             // infallible
             String::from_str(seeker.consume()).unwrap(),
-        ))
+        )
     }
 }
 
@@ -221,6 +221,18 @@ mod tests {
             Token::And,
             Token::Not,
             Token::Ident("favorite".into()),
+        ];
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn lexer_payload_tag() {
+        let input = "score=500";
+        let result = Lexer::parse(input);
+        let expected = vec![
+            Token::Ident("score".into()),
+            Token::Equal,
+            Token::Numerical("500".into()),
         ];
         assert_eq!(result, expected);
     }

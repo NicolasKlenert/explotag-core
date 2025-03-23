@@ -32,6 +32,10 @@ impl<'a, T> Parser<'a, T>
 where
     T: TagManager,
 {
+    pub fn parse(tagmanager: &'a T, query: &'a str) -> Result<Query, QueryBuilderError> {
+        Self::new(tagmanager, query).build()
+    }
+
     pub fn new(tagmanager: &'a T, query: &'a str) -> Self {
         Parser {
             tokens: Lexer::parse(query),
@@ -42,11 +46,13 @@ where
         }
     }
 
+    // TODO: Add default boolean connection!
     pub fn build(mut self) -> Result<Query, QueryBuilderError> {
         while self.head < self.tokens.len() {
             match &self.tokens[self.head] {
                 Token::Ident(_) => {
-                    self.query.push(QueryTagToken::Tag(self.tag()?));
+                    let tag = QueryTagToken::Tag(self.tag()?);
+                    self.query.push(tag);
                 }
                 Token::BracketOpen => self.query.push(QueryTagToken::LeftParenthesis),
                 Token::BracketClose => self.query.push(QueryTagToken::RightParenthesis),
@@ -62,7 +68,7 @@ where
         Ok(self.query)
     }
 
-    fn tag(&self) -> Result<TagQuery, QueryBuilderError> {
+    fn tag(&mut self) -> Result<TagQuery, QueryBuilderError> {
         // find location of next tag or end -> strictly speaking this is only necessary when we allow for multiple conditions
         let mut next_tag = self.head + 1;
         while next_tag < self.tokens.len() && !matches!(self.tokens[next_tag], Token::Ident(_)) {
@@ -73,7 +79,9 @@ where
         while last_cond > self.head && !matches!(self.tokens[last_cond], Token::Numerical(_)) {
             last_cond -= 1;
         }
-        Self::parse_tag(&self.tokens[self.head..=last_cond], self.tagmanager)
+        let from = self.head;
+        self.head = last_cond;
+        Self::parse_tag(&self.tokens[from..=last_cond], self.tagmanager)
     }
 
     pub fn parse_tag(tokens: &[Token], tagmanager: &'a T) -> Result<TagQuery, QueryBuilderError> {
@@ -186,5 +194,116 @@ impl ConditionParser {
             return Err(QueryBuilderError::InvalidPayload);
         };
         payload_type.parse(number)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::tag::{score::Score, TagId};
+
+    struct MockTagmanager {}
+    impl MockTagmanager {
+        pub fn new() -> Self {
+            Self {}
+        }
+    }
+
+    impl TagManager for MockTagmanager {
+        fn get(&self, name: &str) -> Option<(TagId, PayloadType)> {
+            match name {
+                "score" => Some((27.into(), PayloadType::Score)),
+                "author:me" => Some((42.into(), PayloadType::None)),
+                "favorite" => Some((105.into(), PayloadType::None)),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn tag_parser() {
+        let tokens = vec![
+            Token::Ident("score".into()),
+            Token::Equal,
+            Token::Numerical("500".into()),
+        ];
+        let manager = MockTagmanager::new();
+        let result = Parser::parse_tag(&tokens, &manager).expect("tag parsing error");
+        let expected = TagQuery {
+            tag: 27.into(),
+            condition: PayloadCondition::Equal(Payload::Score(Score::with_rating(500.0))),
+        };
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn condition_parser() {
+        let tokens = vec![Token::Equal, Token::Numerical("500".into())];
+        let result =
+            ConditionParser::parse(&tokens, PayloadType::Score).expect("should not have an error");
+        let expected = PayloadCondition::Equal(Payload::Score(Score::with_rating(500.0)));
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn parser_one_tag() {
+        let input = "score=500";
+        let manager = MockTagmanager::new();
+        let result = Parser::parse(&manager, input).expect("should not have an error");
+        let expected = Query::with_tokens(vec![QueryTagToken::Tag(TagQuery {
+            tag: 27.into(),
+            condition: PayloadCondition::Equal(Payload::Score(Score::with_rating(500.0))),
+        })]);
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn parser_multiple() {
+        let input = "score=500 & author:me & !favorite";
+        let manager = MockTagmanager::new();
+        let result = Parser::parse(&manager, input).expect("should not have an error");
+        let expected = Query::with_tokens(vec![
+            QueryTagToken::Tag(TagQuery {
+                tag: 27.into(),
+                condition: PayloadCondition::Equal(Payload::Score(Score::with_rating(500.0))),
+            }),
+            QueryTagToken::And,
+            QueryTagToken::Tag(TagQuery {
+                tag: 42.into(),
+                condition: PayloadCondition::None,
+            }),
+            QueryTagToken::And,
+            QueryTagToken::Not,
+            QueryTagToken::Tag(TagQuery {
+                tag: 105.into(),
+                condition: PayloadCondition::None,
+            }),
+        ]);
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn parser_multiple_shorthand() {
+        let input = "score=500 author:me !favorite";
+        let manager = MockTagmanager::new();
+        let result = Parser::parse(&manager, input).expect("should not have an error");
+        let expected = Query::with_tokens(vec![
+            QueryTagToken::Tag(TagQuery {
+                tag: 27.into(),
+                condition: PayloadCondition::Equal(Payload::Score(Score::with_rating(500.0))),
+            }),
+            QueryTagToken::And,
+            QueryTagToken::Tag(TagQuery {
+                tag: 42.into(),
+                condition: PayloadCondition::None,
+            }),
+            QueryTagToken::And,
+            QueryTagToken::Not,
+            QueryTagToken::Tag(TagQuery {
+                tag: 105.into(),
+                condition: PayloadCondition::None,
+            }),
+        ]);
+        assert_eq!(result, expected);
     }
 }

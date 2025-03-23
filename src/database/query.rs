@@ -21,6 +21,7 @@ pub trait BuildSQL {
 
 pub struct TagCondition {}
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct TagQuery {
     tag: TagId,
     condition: PayloadCondition,
@@ -39,6 +40,7 @@ impl TagQuery {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum QueryTagToken {
     Tag(TagQuery),
     And,
@@ -48,6 +50,7 @@ pub enum QueryTagToken {
     RightParenthesis,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct Query {
     tags: Vec<QueryTagToken>,
     sort: Option<TagId>,
@@ -56,11 +59,22 @@ pub struct Query {
 
 impl Query {
     pub fn new() -> Self {
-        return Query {
+        Self {
             tags: Vec::new(),
             sort: None,
             sort_descending: false,
-        };
+        }
+    }
+
+    pub fn with_tokens<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = QueryTagToken>,
+    {
+        Self {
+            tags: iter.into_iter().collect(),
+            sort: None,
+            sort_descending: false,
+        }
     }
 
     pub fn push(&mut self, element: QueryTagToken) {

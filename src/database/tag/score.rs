@@ -52,7 +52,10 @@ impl FromStr for Score {
     type Err = QueryBuilderError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        todo!()
+        Ok(Self::with_rating(
+            s.parse::<f64>()
+                .map_err(|_| QueryBuilderError::InvalidPayload)?,
+        ))
     }
 }
 

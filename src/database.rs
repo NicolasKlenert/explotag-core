@@ -335,7 +335,7 @@ impl Database {
 }
 
 impl TagManager for Database {
-    fn get_raw(&self, name: &str) -> Option<(TagId, PayloadType)> {
+    fn get(&self, name: &str) -> Option<(TagId, PayloadType)> {
         self.get_tag(name)
     }
 }
