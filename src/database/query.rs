@@ -1,5 +1,5 @@
 use super::tag::{Payload, PayloadType, TagId};
-use builder::QueryBuilder;
+// use builder::QueryBuilder;
 use condition::PayloadCondition;
 use element::QueryElement;
 use lexer::Token;
@@ -32,6 +32,10 @@ impl TagQuery {
             tag: id,
             condition: PayloadCondition::None,
         }
+    }
+
+    pub fn set_condition(&mut self, condition: PayloadCondition) {
+        self.condition = condition;
     }
 }
 
@@ -114,9 +118,9 @@ pub struct QueryDeprecated {
 }
 
 impl QueryDeprecated {
-    pub fn builder() -> QueryBuilder {
-        QueryBuilder::new()
-    }
+    // pub fn builder() -> QueryBuilder {
+    //     QueryBuilder::new()
+    // }
 
     pub fn new() -> Self {
         Self::default()

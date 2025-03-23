@@ -101,16 +101,8 @@ pub enum Payload {
 impl PayloadType {
     /**
      * Try to parse a string to the specified Payload.
-     *
-     * TODO: Replace the empty error with an error type which makes sense
-     *
-     * ALSO: instead of only parsing, we also get some QueryContext
      */
-    pub fn parse(
-        &self,
-        text: &str,
-        bound: QueryContextBound,
-    ) -> Result<Payload, QueryBuilderError> {
+    pub fn parse(&self, text: &str) -> Result<Payload, QueryBuilderError> {
         match self {
             PayloadType::None => Ok(Payload::None(NoPayload::new())),
             PayloadType::Score => Ok(Payload::Score(Score::from_str(text)?)),
@@ -118,43 +110,6 @@ impl PayloadType {
             // PayloadType::Time => Ok(Payload::Time(text.parse::<Time>()?)),
             // PayloadType::DateTime => Ok(Payload::DateTime(text.parse::<DateTime>()?)),
             _ => todo!(),
-        }
-    }
-
-    pub fn parse_token(
-        &self,
-        token: Token,
-        bound: QueryContextBound,
-    ) -> Result<Payload, QueryBuilderError> {
-        todo!()
-        // match self {
-        //     PayloadType::None => Err(QueryBuilderError::InvalidPayload),
-        //     PayloadType::Score => {
-        //         if let Token::Float(number) = token {
-        //             Ok(Payload::Score(Score::with_rating(number)))
-        //         } else {
-        //             Err(QueryBuilderError::InvalidPayload)
-        //         }
-        //     }
-        //     PayloadType::Date => {
-        //         if let Token::Date(s) = token {
-        //             Ok(Payload::Date(Date::from_str_bound(s, bound)?))
-        //         } else {
-        //             Err(QueryBuilderError::InvalidPayload)
-        //         }
-        //     }
-        //     PayloadType::Time => todo!(),
-        //     PayloadType::DateTime => todo!(),
-        // }
-    }
-
-    /**
-     * Does it act range-like like date? Yes if we need a from_str_bound method, No if a from_str is enough.
-     */
-    pub fn range_like(&self) -> bool {
-        match self {
-            PayloadType::Score => true,
-            _ => false,
         }
     }
 

@@ -77,28 +77,114 @@ where
     }
 
     pub fn parse_tag(tokens: &[Token], tagmanager: &'a T) -> Result<TagQuery, QueryBuilderError> {
-        // get fileid and payloadtype
-        if let Token::Ident(name) = &tokens[0] {
-            if let Some((id, payload_type)) = tagmanager.get(name) {
-                let mut tag = TagQuery::new(id);
-                match payload_type {
-                    PayloadType::None => {
-                        if tokens.len() > 1 {
-                            Err(QueryBuilderError::InvalidPayload)
-                        } else {
-                            Ok(tag)
-                        }
-                    }
-                    PayloadType::Score => todo!(),
-                    PayloadType::Date => todo!(),
-                    PayloadType::Time => todo!(),
-                    PayloadType::DateTime => todo!(),
-                }
-            } else {
-                Err(QueryBuilderError::InvalidTagName)
-            }
-        } else {
-            Err(QueryBuilderError::NoTagForCondition)
+        let Token::Ident(name) = &tokens[0] else {
+            return Err(QueryBuilderError::NoTagForCondition);
+        };
+
+        let (id, payload_type) = tagmanager
+            .get(name)
+            .ok_or(QueryBuilderError::InvalidTagName)?;
+
+        let mut tag = TagQuery::new(id);
+        tag.set_condition(Self::parse_condition(&tokens[1..], payload_type)?);
+
+        Ok(tag)
+    }
+
+    fn parse_condition(
+        tokens: &[Token],
+        payload_type: PayloadType,
+    ) -> Result<PayloadCondition, QueryBuilderError> {
+        ConditionParser::parse(tokens, payload_type)
+    }
+}
+
+pub struct ConditionParser {}
+
+impl ConditionParser {
+    pub fn parse(
+        tokens: &[Token],
+        payload_type: PayloadType,
+    ) -> Result<PayloadCondition, QueryBuilderError> {
+        if payload_type == PayloadType::None && tokens.len() == 0 {
+            return Ok(PayloadCondition::None);
         }
+        Self::not(tokens, payload_type)
+    }
+
+    fn not(
+        tokens: &[Token],
+        payload_type: PayloadType,
+    ) -> Result<PayloadCondition, QueryBuilderError> {
+        if tokens.len() == 0 {
+            return Err(QueryBuilderError::InvalidPayload);
+        }
+        if Token::Not == tokens[0] {
+            Ok(Self::relation(&tokens[1..], payload_type)?.negate())
+        } else {
+            Self::relation(tokens, payload_type)
+        }
+    }
+
+    fn relation(
+        tokens: &[Token],
+        payload_type: PayloadType,
+    ) -> Result<PayloadCondition, QueryBuilderError> {
+        if tokens.len() == 0 {
+            return Err(QueryBuilderError::InvalidPayload);
+        }
+        match tokens[0] {
+            Token::Equal
+            | Token::NotEqual
+            | Token::Less
+            | Token::LessOrEqual
+            | Token::Greater
+            | Token::GreaterOrEqual => Self::unary_relation(tokens, payload_type),
+            Token::Between => Self::between(tokens, payload_type),
+            _ => Err(QueryBuilderError::InvalidPayload),
+        }
+    }
+
+    fn unary_relation(
+        tokens: &[Token],
+        payload_type: PayloadType,
+    ) -> Result<PayloadCondition, QueryBuilderError> {
+        if tokens.len() != 2 {
+            return Err(QueryBuilderError::InvalidPayload);
+        }
+        let payload = Self::payload(&tokens[1], payload_type)?;
+
+        Ok(match tokens[0] {
+            Token::Equal => PayloadCondition::Equal(payload),
+            Token::NotEqual => PayloadCondition::NotEqual(payload),
+            Token::Less => PayloadCondition::Less(payload),
+            Token::LessOrEqual => PayloadCondition::LessOrEqual(payload),
+            Token::Greater => PayloadCondition::Greater(payload),
+            Token::GreaterOrEqual => PayloadCondition::GreaterOrEqual(payload),
+            _ => return Err(QueryBuilderError::InvalidPayload),
+        })
+    }
+
+    fn between(
+        tokens: &[Token],
+        payload_type: PayloadType,
+    ) -> Result<PayloadCondition, QueryBuilderError> {
+        if tokens.len() != 4 {
+            return Err(QueryBuilderError::InvalidPayload);
+        }
+        if tokens[2] != Token::And {
+            return Err(QueryBuilderError::InvalidPayload);
+        }
+        Ok(PayloadCondition::Between(
+            Self::payload(&tokens[1], payload_type)?,
+            Self::payload(&tokens[3], payload_type)?,
+        ))
+    }
+
+    fn payload(token: &Token, payload_type: PayloadType) -> Result<Payload, QueryBuilderError> {
+        let Token::Numerical(number) = token else {
+            return Err(QueryBuilderError::InvalidPayload);
+        };
+        payload_type.parse(number)
     }
 }

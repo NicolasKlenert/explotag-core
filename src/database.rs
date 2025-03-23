@@ -143,13 +143,11 @@ impl Database {
     }
 
     pub fn add_tag(&self, file: FileId, tag: TagId, payload: Payload) {
-        // self.conn
-        //     .prepare("INSERT INTO filetag (fileid, tagid, payload) VALUES (?1, ?2, ?3)")
-        //     .unwrap()
-        //     .insert((file, tag, payload))
-        //     .expect("Error in add_tag");
         match payload {
-            Payload::None(no_payload) => todo!(),
+            Payload::None(no_payload) => self.add_tag_with_params(
+                NoPayload::tablename(),
+                (file, tag).concat(no_payload.params()),
+            ),
             Payload::Score(score) => todo!(),
             Payload::Date(date) => {
                 self.add_tag_with_params(Date::tablename(), (file, tag).concat(date.params()))
@@ -261,19 +259,6 @@ impl Database {
             (),
         )?;
 
-        // the relationship between files and tags
-        // conn.execute(
-        //     "CREATE TABLE IF NOT EXISTS filetag (
-        //         fileid      INTEGER NOT NULL,
-        //         tagid       INTEGER NOT NULL,
-        //         payload     BLOB,
-        //         FOREIGN KEY (fileid) REFERENCES file (id),
-        //         FOREIGN KEY (tagid) REFERENCES tag (id),
-        //         UNIQUE(fileid, tagid)
-        //     )",
-        //     (),
-        // )?;
-
         // create tables for each different tag type -> macro would be nice but maybe later on
         // NoPayload
         let sql = format!(
@@ -296,17 +281,17 @@ impl Database {
             "CREATE TABLE IF NOT EXISTS {} (
             fileid      INTEGER NOT NULL,
             tagid       INTEGER NOT NULL,
-            {}          {}
-            {}          {}
-            {}          {}
+            {}          {},
+            {}          {},
+            {}          {},
             FOREIGN KEY (fileid) REFERENCES file (id),
             FOREIGN KEY (tagid) REFERENCES tag (id),
             UNIQUE(fileid, tagid)
         )",
             Date::tablename(),
-            names.0, types.0,
-            names.1, types.1,
-            names.2, types.2
+            names.0, Self::sql_type_to_str(types.0),
+            names.1, Self::sql_type_to_str(types.1),
+            names.2, Self::sql_type_to_str(types.2)
         );
         conn.execute(&sql, ())?;
 
