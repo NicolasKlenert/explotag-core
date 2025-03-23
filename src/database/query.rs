@@ -1,6 +1,8 @@
-use super::tag::TagId;
+use super::tag::{Payload, PayloadType, TagId};
 use builder::QueryBuilder;
+use condition::PayloadCondition;
 use element::QueryElement;
+use lexer::Token;
 use operator::BooleanOperator;
 pub use statement::StatementCreator;
 
@@ -17,6 +19,87 @@ pub trait BuildSQL {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>);
 }
 
+pub struct TagCondition {}
+
+pub struct TagQuery {
+    tag: TagId,
+    condition: PayloadCondition,
+}
+
+impl TagQuery {
+    pub fn new(id: TagId) -> Self {
+        TagQuery {
+            tag: id,
+            condition: PayloadCondition::None,
+        }
+    }
+}
+
+pub enum QueryTagToken {
+    Tag(TagQuery),
+    And,
+    Or,
+    Not,
+    LeftParenthesis,
+    RightParenthesis,
+}
+
+pub struct Query {
+    tags: Vec<QueryTagToken>,
+    sort: Option<TagId>,
+    sort_descending: bool,
+}
+
+impl Query {
+    pub fn new() -> Self {
+        return Query {
+            tags: Vec::new(),
+            sort: None,
+            sort_descending: false,
+        };
+    }
+
+    pub fn push(&mut self, element: QueryTagToken) {
+        self.tags.push(element);
+    }
+}
+
+impl BuildSQL for Query {
+    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
+        inserter.insert_text("SELECT DISTINCT id");
+        if let Some(id) = self.sort.as_ref() {
+            inserter.insert_one(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload", id);
+        }
+        inserter.insert_text(" FROM file t1");
+        if !self.tags.is_empty() {
+            inserter.insert_text(" WHERE EXISTS ");
+            for element in &self.tags {
+                element.build_sql(inserter);
+            }
+        }
+        if self.sort.is_some() {
+            inserter.insert_text(" ORDER BY sorting_payload");
+            if self.sort_descending {
+                inserter.insert_text(" DESC");
+            }
+        }
+        inserter.insert_char(';');
+    }
+}
+
+impl BuildSQL for QueryTagToken {
+    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
+        match self {
+            QueryTagToken::Tag(tag_query) => todo!(),
+            QueryTagToken::And => todo!(),
+            QueryTagToken::Or => todo!(),
+            QueryTagToken::Not => todo!(),
+            QueryTagToken::LeftParenthesis => todo!(),
+            QueryTagToken::RightParenthesis => todo!(),
+        }
+    }
+}
+
 /**
  * Query which is translatable to SQL Query and can be parsed from String.
  * It is important to note that the query is not directly constructed from a String, the job takes a lexer and parser, as this is rather complicated.
@@ -24,13 +107,13 @@ pub trait BuildSQL {
  * Before that, we might want to refactor the code to be smaller per file!
  */
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Query {
+pub struct QueryDeprecated {
     conditions: Vec<QueryElement>,
     sort: Option<TagId>,
     sort_descending: bool,
 }
 
-impl Query {
+impl QueryDeprecated {
     pub fn builder() -> QueryBuilder {
         QueryBuilder::new()
     }
@@ -144,7 +227,7 @@ impl Query {
     }
 }
 
-impl BuildSQL for Query {
+impl BuildSQL for QueryDeprecated {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
         inserter.insert_text("SELECT DISTINCT id");
         if let Some(id) = self.sort.as_ref() {

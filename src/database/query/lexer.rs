@@ -18,8 +18,8 @@ pub enum Token {
     Colon,
     BracketOpen,
     BracketClose,
-    Not,
     ExistNot, // not which is only allowed before a tag
+    Not,
     And,
     Or,
     Equal,

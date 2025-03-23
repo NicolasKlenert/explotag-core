@@ -1,91 +1,104 @@
+use tokio::task::Id;
+
 use super::{
     builder::QueryBuilderError,
     condition::{PayloadCondition, PayloadConditionType, QueryContextBound},
     element::QueryElement,
     lexer::{Lexer, Token},
+    Query, TagQuery,
 };
-use crate::database::tag::{date::Date, RangedFromStr};
 use crate::database::tag::{manager::TagManager, Payload, PayloadType};
+use crate::database::{
+    query::QueryTagToken,
+    tag::{date::Date, RangedFromStr},
+};
 
 /**
  * After the Lexer, we need to flatten the tokens.
  * - check the id of all identifiers
- * - reduce tokens if necessary (less + equal = lessEqual)
+ * - reduce tokens if necessary (negating conditions for example)
  * - parse data which depends on the database
  * - return query elements
  */
-
 pub struct Parser<'a, T> {
-    // lexer: Lexer<'a>,
+    tokens: Vec<Token>,
     tagmanager: &'a T,
-    current_payload_type: PayloadType,
-    current_comparison: Option<PayloadConditionType>,
-}
-
-impl<'a, T> Parser<'a, T> {
-    pub fn new(tagmanager: &'a T, s: &'a str) -> Self {
-        Parser {
-            // lexer: Lexer::new(s),
-            tagmanager,
-            current_payload_type: PayloadType::None,
-            current_comparison: None,
-        }
-    }
+    head: usize,
+    boolean_connection: bool,
+    query: Query,
 }
 
 impl<'a, T> Parser<'a, T>
 where
     T: TagManager,
 {
-    fn condition(
-        &mut self,
-        comparison: PayloadConditionType,
-    ) -> Option<Result<QueryElement, QueryBuilderError>> {
-        if self.current_comparison.is_some() {
-            return Some(Err(QueryBuilderError::MultipleComparisons));
+    pub fn new(tagmanager: &'a T, query: &'a str) -> Self {
+        Parser {
+            tokens: Lexer::parse(query),
+            tagmanager,
+            head: 0,
+            boolean_connection: true,
+            query: Query::new(),
         }
-        self.current_comparison = Some(comparison);
-        // self.payload(comparison)
-        None
     }
 
-    fn payload(
-        &mut self,
-        comparison: PayloadConditionType,
-    ) -> Option<Result<PayloadCondition, QueryBuilderError>> {
-        todo!()
-        // Some(match comparison {
-        //     PayloadConditionType::Equal => todo!(),
-        //     PayloadConditionType::NotEqual => todo!(),
-        //     PayloadConditionType::Less => Ok(PayloadCondition::Less(
-        //         self.current_payload_type
-        //             .parse_token(self.lexer.next_token()?, comparison.bound())?,
-        //     )),
-        //     PayloadConditionType::GreaterOrEqual => Ok(PayloadCondition::GreaterOrEqual(
-        //         self.current_payload_type
-        //             .parse_token(self.lexer.next_token()?, comparison.bound())?,
-        //     )),
-        //     PayloadConditionType::LessOrEqual => Ok(PayloadCondition::LessOrEqual(
-        //         self.current_payload_type
-        //             .parse_token(self.lexer.next_token()?, comparison.bound())?,
-        //     )),
-        //     PayloadConditionType::Greater => Ok(PayloadCondition::Greater(
-        //         self.current_payload_type
-        //             .parse_token(self.lexer.next_token()?, comparison.bound())?,
-        //     )),
-        //     // INCORRECT -> we need two tokens...
-        //     PayloadConditionType::Between => Ok(PayloadCondition::Between(
-        //         self.current_payload_type
-        //             .parse_token(text, QueryContextBound::Min)?,
-        //         self.current_payload_type
-        //             .parse_token(text, QueryContextBound::Max)?,
-        //     )),
-        //     PayloadConditionType::NotBetween => todo!(),
-        //     PayloadConditionType::None => Ok(PayloadCondition::None),
-        // })
+    pub fn build(mut self) -> Result<Query, QueryBuilderError> {
+        while self.head < self.tokens.len() {
+            match &self.tokens[self.head] {
+                Token::Ident(_) => {
+                    self.query.push(QueryTagToken::Tag(self.tag()?));
+                }
+                Token::BracketOpen => self.query.push(QueryTagToken::LeftParenthesis),
+                Token::BracketClose => self.query.push(QueryTagToken::RightParenthesis),
+                Token::ExistNot => self.query.push(QueryTagToken::Not),
+                Token::Not => self.query.push(QueryTagToken::Not),
+                Token::And => self.query.push(QueryTagToken::And),
+                Token::Or => self.query.push(QueryTagToken::Or),
+                Token::Sort => todo!(),
+                _ => return Err(QueryBuilderError::NoTagForCondition),
+            }
+            self.head += 1;
+        }
+        Ok(self.query)
     }
 
-    fn date(comparison: PayloadConditionType, date: &str) -> Option<PayloadCondition> {
-        todo!()
+    fn tag(&self) -> Result<TagQuery, QueryBuilderError> {
+        // find location of next tag or end -> strictly speaking this is only necessary when we allow for multiple conditions
+        let mut next_tag = self.head + 1;
+        while next_tag < self.tokens.len() && !matches!(self.tokens[next_tag], Token::Ident(_)) {
+            next_tag += 1;
+        }
+        // find last condition if there is one
+        let mut last_cond = next_tag - 1;
+        while last_cond > self.head && !matches!(self.tokens[last_cond], Token::Numerical(_)) {
+            last_cond -= 1;
+        }
+        Self::parse_tag(&self.tokens[self.head..=last_cond], self.tagmanager)
+    }
+
+    pub fn parse_tag(tokens: &[Token], tagmanager: &'a T) -> Result<TagQuery, QueryBuilderError> {
+        // get fileid and payloadtype
+        if let Token::Ident(name) = &tokens[0] {
+            if let Some((id, payload_type)) = tagmanager.get(name) {
+                let mut tag = TagQuery::new(id);
+                match payload_type {
+                    PayloadType::None => {
+                        if tokens.len() > 1 {
+                            Err(QueryBuilderError::InvalidPayload)
+                        } else {
+                            Ok(tag)
+                        }
+                    }
+                    PayloadType::Score => todo!(),
+                    PayloadType::Date => todo!(),
+                    PayloadType::Time => todo!(),
+                    PayloadType::DateTime => todo!(),
+                }
+            } else {
+                Err(QueryBuilderError::InvalidTagName)
+            }
+        } else {
+            Err(QueryBuilderError::NoTagForCondition)
+        }
     }
 }

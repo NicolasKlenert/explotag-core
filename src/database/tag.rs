@@ -66,6 +66,19 @@ pub trait RangedFromStr: Sized {
     }
 }
 
+pub trait ToSqlInsertionParam {
+    const ARITY: usize;
+    // Must be tuples of arity Self::ARITY.
+    type ParamTypes: tuples::Tuple + rusqlite::Params;
+    type ColumnNames: tuples::TupleSame<&'static str>;
+    type ColumnTypes: tuples::TupleSame<rusqlite::types::Type>;
+
+    fn params(&self) -> Self::ParamTypes;
+    fn tablename() -> &'static str;
+    fn column_names() -> Self::ColumnNames;
+    fn column_types() -> Self::ColumnTypes;
+}
+
 // Not possible
 // impl<T: RangedFromStr> FromStr for T {
 //     type Err = T::Err;

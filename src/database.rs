@@ -6,14 +6,19 @@ mod tag;
 
 use std::{
     error::Error,
+    fmt::format,
     path::{Path, PathBuf},
 };
 
 use file::{FileHash, FileId};
 use query::{BuildSQL, StatementCreator};
-use tag::{manager::TagManager, Payload, PayloadType, TagId};
+use tag::{
+    date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, TagId,
+    ToSqlInsertionParam,
+};
 // use log::kv::ToValue;
 use rusqlite::{Connection, OptionalExtension, Statement, ToSql};
+use tuples::CombinConcat;
 
 #[derive(Debug)]
 pub struct Database {
@@ -138,10 +143,29 @@ impl Database {
     }
 
     pub fn add_tag(&self, file: FileId, tag: TagId, payload: Payload) {
+        // self.conn
+        //     .prepare("INSERT INTO filetag (fileid, tagid, payload) VALUES (?1, ?2, ?3)")
+        //     .unwrap()
+        //     .insert((file, tag, payload))
+        //     .expect("Error in add_tag");
+        match payload {
+            Payload::None(no_payload) => todo!(),
+            Payload::Score(score) => todo!(),
+            Payload::Date(date) => {
+                self.add_tag_with_params(Date::tablename(), (file, tag).concat(date.params()))
+            }
+            Payload::Time(time) => todo!(),
+            Payload::DateTime(date_time) => todo!(),
+        }
+    }
+
+    fn add_tag_with_params<T: tuples::Tuple + rusqlite::Params>(&self, tablename: &str, params: T) {
+        let vars = Self::repeat_vars(params.arity());
+        let sql = format!("INSERT INTO {} VALUES ({})", tablename, vars);
         self.conn
-            .prepare("INSERT INTO filetag (fileid, tagid, payload) VALUES (?1, ?2, ?3)")
+            .prepare(&sql)
             .unwrap()
-            .insert((file, tag, payload))
+            .insert(params)
             .expect("Error in add_tag");
     }
 
@@ -238,19 +262,65 @@ impl Database {
         )?;
 
         // the relationship between files and tags
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS filetag (
-                fileid      INTEGER NOT NULL,
-                tagid       INTEGER NOT NULL,
-                payload     BLOB,
-                FOREIGN KEY (fileid) REFERENCES file (id),
-                FOREIGN KEY (tagid) REFERENCES tag (id),
-                UNIQUE(fileid, tagid)
-            )",
-            (),
-        )?;
+        // conn.execute(
+        //     "CREATE TABLE IF NOT EXISTS filetag (
+        //         fileid      INTEGER NOT NULL,
+        //         tagid       INTEGER NOT NULL,
+        //         payload     BLOB,
+        //         FOREIGN KEY (fileid) REFERENCES file (id),
+        //         FOREIGN KEY (tagid) REFERENCES tag (id),
+        //         UNIQUE(fileid, tagid)
+        //     )",
+        //     (),
+        // )?;
+
+        // create tables for each different tag type -> macro would be nice but maybe later on
+        // NoPayload
+        let sql = format!(
+            "CREATE TABLE IF NOT EXISTS {} (
+            fileid      INTEGER NOT NULL,
+            tagid       INTEGER NOT NULL,
+            FOREIGN KEY (fileid) REFERENCES file (id),
+            FOREIGN KEY (tagid) REFERENCES tag (id),
+            UNIQUE(fileid, tagid)
+        )",
+            NoPayload::tablename()
+        );
+        conn.execute(&sql, ())?;
+
+        // Date
+        let names = Date::column_names();
+        let types = Date::column_types();
+        #[rustfmt::skip]
+        let sql = format!(
+            "CREATE TABLE IF NOT EXISTS {} (
+            fileid      INTEGER NOT NULL,
+            tagid       INTEGER NOT NULL,
+            {}          {}
+            {}          {}
+            {}          {}
+            FOREIGN KEY (fileid) REFERENCES file (id),
+            FOREIGN KEY (tagid) REFERENCES tag (id),
+            UNIQUE(fileid, tagid)
+        )",
+            Date::tablename(),
+            names.0, types.0,
+            names.1, types.1,
+            names.2, types.2
+        );
+        conn.execute(&sql, ())?;
 
         Ok(())
+    }
+
+    fn sql_type_to_str(sql_type: rusqlite::types::Type) -> &'static str {
+        match sql_type {
+            rusqlite::types::Type::Null => "",
+            rusqlite::types::Type::Integer => "INTEGER NOT NULL",
+            rusqlite::types::Type::Real => "REAL NOT NULL",
+            rusqlite::types::Type::Text => "TEXT",
+            rusqlite::types::Type::Blob => "BLOB",
+        }
     }
 
     /**
