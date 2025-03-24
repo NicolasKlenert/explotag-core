@@ -44,6 +44,7 @@ pub enum QueryBuilderError {
     InvalidTagName,
     MultipleComparisons,
     InvalidPayload,
+    TooManyBooleanConnections,
     // UnexptectedEnd,
 }
 

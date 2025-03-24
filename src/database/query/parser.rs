@@ -25,6 +25,7 @@ pub struct Parser<'a, T> {
     tagmanager: &'a T,
     head: usize,
     boolean_connection: bool,
+    bracket_count: usize,
     query: Query,
 }
 
@@ -42,30 +43,65 @@ where
             tagmanager,
             head: 0,
             boolean_connection: true,
+            bracket_count: 0,
             query: Query::new(),
         }
     }
 
-    // TODO: Add default boolean connection!
     pub fn build(mut self) -> Result<Query, QueryBuilderError> {
         while self.head < self.tokens.len() {
             match &self.tokens[self.head] {
                 Token::Ident(_) => {
+                    self.check_boolean_connection();
                     let tag = QueryTagToken::Tag(self.tag()?);
                     self.query.push(tag);
+                    self.boolean_connection = false;
                 }
-                Token::BracketOpen => self.query.push(QueryTagToken::LeftParenthesis),
-                Token::BracketClose => self.query.push(QueryTagToken::RightParenthesis),
-                Token::ExistNot => self.query.push(QueryTagToken::Not),
-                Token::Not => self.query.push(QueryTagToken::Not),
-                Token::And => self.query.push(QueryTagToken::And),
-                Token::Or => self.query.push(QueryTagToken::Or),
+                Token::BracketOpen => {
+                    self.check_boolean_connection();
+                    self.bracket_count += 1;
+                    self.query.push(QueryTagToken::LeftParenthesis)
+                }
+                Token::BracketClose => {
+                    if self.bracket_count == 0 {
+                        return Err(QueryBuilderError::InvalidBrackets);
+                    }
+                    self.bracket_count += 1;
+                    self.query.push(QueryTagToken::RightParenthesis)
+                }
+                Token::ExistNot | Token::Not => {
+                    self.check_boolean_connection();
+                    self.query.push(QueryTagToken::Not)
+                }
+                Token::And => {
+                    self.set_boolean_connection()?;
+                    self.query.push(QueryTagToken::And)
+                }
+                Token::Or => {
+                    self.set_boolean_connection()?;
+                    self.query.push(QueryTagToken::Or)
+                }
                 Token::Sort => todo!(),
                 _ => return Err(QueryBuilderError::NoTagForCondition),
             }
             self.head += 1;
         }
         Ok(self.query)
+    }
+
+    fn check_boolean_connection(&mut self) {
+        if !self.boolean_connection {
+            self.query.push(QueryTagToken::And);
+            self.boolean_connection = true;
+        }
+    }
+
+    fn set_boolean_connection(&mut self) -> Result<(), QueryBuilderError> {
+        if self.boolean_connection {
+            return Err(QueryBuilderError::TooManyBooleanConnections);
+        }
+        self.boolean_connection = true;
+        Ok(())
     }
 
     fn tag(&mut self) -> Result<TagQuery, QueryBuilderError> {
