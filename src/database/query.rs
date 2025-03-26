@@ -3,6 +3,7 @@ use super::tag::{Payload, PayloadType, TagId};
 use condition::PayloadCondition;
 use lexer::Token;
 use operator::BooleanOperator;
+use relation::Relation;
 use smallvec::SmallVec;
 pub use statement::StatementCreator;
 
@@ -20,12 +21,28 @@ pub trait BuildSQL {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct TagQuery {
-    tag: TagId,
-    conditions: SmallVec<[PayloadCondition; 2]>,
+pub enum QueryConditionToken {
+    Payload(Payload),
+    Relation(Relation),
+    And,
+    Or,
+    Not,
+    LeftParenthesis,
+    RightParenthesis,
 }
 
-//TODO: change TagQuery such that it has a list of conditions. Each condition is a relation and a payload.
+impl BuildSQL for QueryConditionToken {
+    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
+        todo!()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct TagQuery {
+    tag: TagId,
+    conditions: SmallVec<[QueryConditionToken; 3]>,
+}
+
 impl TagQuery {
     pub fn new(id: TagId) -> Self {
         TagQuery {
@@ -34,7 +51,7 @@ impl TagQuery {
         }
     }
 
-    pub fn push_condition(&mut self, condition: PayloadCondition) {
+    pub fn push(&mut self, condition: QueryConditionToken) {
         self.conditions.push(condition);
     }
 }

@@ -3,7 +3,7 @@ use super::{
     condition::PayloadCondition,
     lexer::{Lexer, Token},
     relation::Relation,
-    Query, TagQuery,
+    Query, QueryConditionToken, TagQuery,
 };
 use crate::database::tag::{manager::TagManager, Payload, PayloadType};
 use crate::database::{query::QueryTagToken, tag::TagId};
@@ -133,6 +133,8 @@ pub struct ConditionParser<'a> {
     payload_type: PayloadType,
     tag: TagQuery,
     negation: bool,
+    boolean_connection: bool,
+    bracket_count: usize,
 }
 
 impl<'a> ConditionParser<'a> {
@@ -142,6 +144,8 @@ impl<'a> ConditionParser<'a> {
             payload_type,
             tag: TagQuery::new(tag),
             negation: false,
+            boolean_connection: true,
+            bracket_count: 0,
         }
     }
 
@@ -166,13 +170,68 @@ impl<'a> ConditionParser<'a> {
             return Err(QueryBuilderError::InvalidPayload);
         }
 
-        while !parser.tokens.is_empty() {
-            parser.not()?;
-        }
+        parser.build()?;
         Ok(parser.tag)
     }
 
+    fn check_boolean_connection(&mut self) {
+        if !self.boolean_connection {
+            self.tag.push(QueryConditionToken::Or);
+            self.boolean_connection = true;
+        }
+    }
+
+    fn set_boolean_connection(&mut self) -> Result<(), QueryBuilderError> {
+        if self.boolean_connection {
+            return Err(QueryBuilderError::TooManyBooleanConnections);
+        }
+        self.boolean_connection = true;
+        Ok(())
+    }
+
+    fn build(&mut self) -> Result<(), QueryBuilderError> {
+        while !self.tokens.is_empty() {
+            match &self.tokens[0] {
+                Token::BracketOpen => {
+                    self.check_boolean_connection();
+                    self.bracket_count += 1;
+                    self.tag.push(QueryConditionToken::LeftParenthesis);
+                    self.advance();
+                }
+                Token::BracketClose => {
+                    if self.bracket_count == 0 {
+                        return Err(QueryBuilderError::InvalidBrackets);
+                    }
+                    self.bracket_count -= 1;
+                    self.tag.push(QueryConditionToken::RightParenthesis);
+                    self.advance();
+                }
+                Token::Not => self.not()?,
+                Token::And => {
+                    self.tag.push(QueryConditionToken::And);
+                    self.set_boolean_connection()?;
+                    self.advance();
+                }
+                Token::Or => {
+                    self.tag.push(QueryConditionToken::Or);
+                    self.set_boolean_connection()?;
+                    self.advance();
+                }
+                Token::Equal
+                | Token::NotEqual
+                | Token::Less
+                | Token::LessOrEqual
+                | Token::Greater
+                | Token::GreaterOrEqual
+                | Token::Between => self.relation()?,
+                _ => return Err(QueryBuilderError::InvalidPayload),
+            }
+        }
+        Ok(())
+    }
+
     fn not(&mut self) -> Result<(), QueryBuilderError> {
+        self.check_boolean_connection();
         if Token::Not == self.tokens[0] {
             self.advance();
             self.negation = !self.negation;
@@ -185,6 +244,7 @@ impl<'a> ConditionParser<'a> {
         if self.tokens.is_empty() {
             return Err(QueryBuilderError::InvalidPayload);
         }
+        self.check_boolean_connection();
         match self.tokens[0] {
             Token::Equal
             | Token::NotEqual
@@ -196,6 +256,7 @@ impl<'a> ConditionParser<'a> {
             _ => return Err(QueryBuilderError::InvalidPayload),
         };
         self.negation = false;
+        self.boolean_connection = false;
         Ok(())
     }
 
@@ -215,8 +276,8 @@ impl<'a> ConditionParser<'a> {
         .negate_if(self.negation);
 
         let payload = Self::payload(&self.tokens[1], self.payload_type)?;
-        self.tag
-            .push_condition(PayloadCondition { relation, payload });
+        self.tag.push(QueryConditionToken::Relation(relation));
+        self.tag.push(QueryConditionToken::Payload(payload));
         self.advance_by(2);
         Ok(())
     }
@@ -228,14 +289,20 @@ impl<'a> ConditionParser<'a> {
         if self.tokens[2] != Token::And {
             return Err(QueryBuilderError::InvalidPayload);
         }
-        self.tag.push_condition(PayloadCondition {
-            relation: Relation::GreaterOrEqual.negate_if(self.negation),
-            payload: Self::payload(&self.tokens[1], self.payload_type)?,
-        });
-        self.tag.push_condition(PayloadCondition {
-            relation: Relation::LessOrEqual.negate_if(self.negation),
-            payload: Self::payload(&self.tokens[3], self.payload_type)?,
-        });
+        self.tag.push(QueryConditionToken::Relation(
+            Relation::GreaterOrEqual.negate_if(self.negation),
+        ));
+        self.tag.push(QueryConditionToken::Payload(Self::payload(
+            &self.tokens[1],
+            self.payload_type,
+        )?));
+        self.tag.push(QueryConditionToken::Relation(
+            Relation::LessOrEqual.negate_if(self.negation),
+        ));
+        self.tag.push(QueryConditionToken::Payload(Self::payload(
+            &self.tokens[3],
+            self.payload_type,
+        )?));
         self.advance_by(4);
         Ok(())
     }
@@ -284,10 +351,10 @@ mod tests {
         let result = Parser::parse_tag(&tokens, &manager).expect("tag parsing error");
         let expected = TagQuery {
             tag: 27.into(),
-            conditions: smallvec![PayloadCondition {
-                relation: Relation::Equal,
-                payload: Payload::Score(Score::with_rating(500.0))
-            }],
+            conditions: smallvec![
+                QueryConditionToken::Relation(Relation::Equal),
+                QueryConditionToken::Payload(Payload::Score(Score::with_rating(500.0)))
+            ],
         };
         assert_eq!(result, expected);
     }
@@ -299,10 +366,10 @@ mod tests {
         let result = Parser::parse(&manager, input).expect("should not have an error");
         let expected = Query::with_tokens(vec![QueryTagToken::Tag(TagQuery {
             tag: 27.into(),
-            conditions: smallvec![PayloadCondition {
-                relation: Relation::Equal,
-                payload: Payload::Score(Score::with_rating(500.0))
-            }],
+            conditions: smallvec![
+                QueryConditionToken::Relation(Relation::Equal),
+                QueryConditionToken::Payload(Payload::Score(Score::with_rating(500.0)))
+            ],
         })]);
         assert_eq!(result, expected);
     }
@@ -315,10 +382,10 @@ mod tests {
         let expected = Query::with_tokens(vec![
             QueryTagToken::Tag(TagQuery {
                 tag: 27.into(),
-                conditions: smallvec![PayloadCondition {
-                    relation: Relation::Equal,
-                    payload: Payload::Score(Score::with_rating(500.0))
-                }],
+                conditions: smallvec![
+                    QueryConditionToken::Relation(Relation::Equal),
+                    QueryConditionToken::Payload(Payload::Score(Score::with_rating(500.0)))
+                ],
             }),
             QueryTagToken::And,
             QueryTagToken::Tag(TagQuery {
@@ -343,10 +410,10 @@ mod tests {
         let expected = Query::with_tokens(vec![
             QueryTagToken::Tag(TagQuery {
                 tag: 27.into(),
-                conditions: smallvec![PayloadCondition {
-                    relation: Relation::Equal,
-                    payload: Payload::Score(Score::with_rating(500.0))
-                }],
+                conditions: smallvec![
+                    QueryConditionToken::Relation(Relation::Equal),
+                    QueryConditionToken::Payload(Payload::Score(Score::with_rating(500.0)))
+                ],
             }),
             QueryTagToken::And,
             QueryTagToken::Tag(TagQuery {
