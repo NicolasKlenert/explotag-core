@@ -5,7 +5,6 @@ use bytemuck::{AnyBitPattern, NoUninit};
 use enumset::EnumSetType;
 use rusqlite::types::Type as SqlType;
 use std::{fmt::Display, num::NonZeroU8, str::FromStr};
-use tuples::*;
 
 /**
  * Date with some specific rules: a 0 for month or day means that the month or date is unknown and should not be searched.

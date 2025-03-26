@@ -20,7 +20,6 @@ use tag::{
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
 use rusqlite::{Connection, OptionalExtension, Statement, ToSql};
-use tuples::CombinConcat;
 
 /**
  * This is different to SqlType, as null can not be an affinity
@@ -157,7 +156,9 @@ impl Database {
 
     pub fn add_tag(&self, file: FileId, tag: TagId, payload: Payload) {
         match payload {
-            Payload::None(_) => self.add_tag_with_params(NoPayload::TABLE, (file, tag)),
+            Payload::None(empty) => {
+                self.add_tag_with_iterator(NoPayload::TABLE, file, tag, empty.params())
+            }
             Payload::Score(score) => todo!(),
             Payload::Date(date) => {
                 self.add_tag_with_iterator(Date::TABLE, file, tag, date.params())
@@ -187,24 +188,17 @@ impl Database {
             panic!("Wrong numbers of parameters!");
         }
 
-        stmt.raw_bind_parameter(1, file);
-        stmt.raw_bind_parameter(2, tag);
+        stmt.raw_bind_parameter(1, file)
+            .expect("Binding Parameter failed");
+        stmt.raw_bind_parameter(2, tag)
+            .expect("Binding Parameter failed");
         let mut cnt = 3;
         for param in iter {
-            stmt.raw_bind_parameter(cnt, param);
+            stmt.raw_bind_parameter(cnt, param)
+                .expect("Binding Parameter failed");
             cnt += 1;
         }
         stmt.raw_execute().expect("Error in add_tag");
-    }
-
-    fn add_tag_with_params<T: tuples::Tuple + rusqlite::Params>(&self, tablename: &str, params: T) {
-        let vars = Self::repeat_vars(params.arity());
-        let sql = format!("INSERT INTO {} VALUES ({})", tablename, vars);
-        self.conn
-            .prepare(&sql)
-            .unwrap()
-            .insert(params)
-            .expect("Error in add_tag");
     }
 
     pub fn query<Q: BuildSQL>(&mut self, query: Q) -> Vec<FileId> {

@@ -24,7 +24,6 @@ bytemuck = { version = "1.22", features = ["derive"] }              # decode/enc
 strum = { version = "0.27", features = ["derive"] }                 # enums without payload
 enumset = "1.1"                                                     # enum bitmask
 smartstring = "1.0.1"
-tuples = { version = "1.16.0", features = ["shorthand"] }           # tuple helper methods
 
 [dev-dependencies]
 tempfile = "3.17" # create temp file and directories
