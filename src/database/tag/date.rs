@@ -1,9 +1,10 @@
-use crate::database::query::builder::QueryBuilderError;
+use crate::database::{query::builder::QueryBuilderError, SqlColumnAffinity, SqlColumnInformation};
 
-use super::{FromRaw, RangedFromStr, ToRaw, ToSqlInsertionParam};
+use super::{FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
 use bytemuck::{AnyBitPattern, NoUninit};
+use enumset::EnumSetType;
 use rusqlite::types::Type as SqlType;
-use std::{fmt::Display, ops::Div, str::FromStr};
+use std::{fmt::Display, num::NonZeroU8, str::FromStr};
 use tuples::*;
 
 /**
@@ -13,8 +14,15 @@ use tuples::*;
 #[repr(C)]
 pub struct Date {
     year: u16,
-    month: u8,
-    day: u8,
+    month: Option<NonZeroU8>,
+    day: Option<NonZeroU8>,
+}
+
+#[derive(EnumSetType, Debug)]
+pub enum DateData {
+    Year,
+    Month,
+    Day,
 }
 
 pub const fn is_leap_year(year: u16) -> bool {
@@ -27,18 +35,22 @@ impl Date {
      * Create a new date. Checks if the date is valid.
      */
     pub fn new(year: u16, month: u8, day: u8) -> Option<Self> {
-        let unsafe_date = Date { year, month, day };
+        let unsafe_date = Date {
+            year,
+            month: NonZeroU8::new(month),
+            day: NonZeroU8::new(day),
+        };
         if !unsafe_date.validate() {
             return None;
         }
         Some(unsafe_date)
     }
 
-    pub fn day(&self) -> u8 {
+    pub fn day(&self) -> Option<NonZeroU8> {
         self.day
     }
 
-    pub fn month(&self) -> u8 {
+    pub fn month(&self) -> Option<NonZeroU8> {
         self.month
     }
 
@@ -46,14 +58,14 @@ impl Date {
         self.year
     }
 
-    pub fn add_month(self, months: u32) -> Self {
-        let years = (self.month as u32 + months) / 12;
-        let months = (self.month as u32 + months) % 12;
-        Self {
+    pub fn add_month(self, months: u32) -> Option<Self> {
+        let years = ((self.month?.get() - 1) as u32 + months) / 12;
+        let months = ((self.month?.get() - 1) as u32 + months) % 12;
+        Some(Self {
             year: years as u16,
-            month: months as u8,
+            month: Some(NonZeroU8::new((months + 1) as u8).unwrap()),
             day: self.day,
-        }
+        })
     }
 }
 
@@ -67,13 +79,13 @@ impl FromStr for Date {
 
 impl Display for Date {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.month == 0 {
-            write!(f, "{:04}", self.year)
-        } else if self.day == 0 {
-            write!(f, "{:04}-{:02}", self.year, self.month)
-        } else {
-            write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
-        }
+        let Some(month) = self.month else {
+            return write!(f, "{:04}", self.year);
+        };
+        let Some(day) = self.day else {
+            return write!(f, "{:04}-{:02}", self.year, month);
+        };
+        write!(f, "{:04}-{:02}-{:02}", self.year, month, day)
     }
 }
 
@@ -83,11 +95,17 @@ impl FromRaw for Date {
         // if self.month == 0 || self.day == 0 {
         //     return false;
         // }
-        if self.month > 12 {
+        let Some(month) = self.month() else {
+            return true;
+        };
+        if month.get() > 12 {
             return false;
         }
-        if self.day > DAYS_PER_MONTH[self.month as usize]
-            && !(self.day == 29 && self.month == 2 && is_leap_year(self.year))
+        let Some(day) = self.day() else {
+            return true;
+        };
+        if day.get() > DAYS_PER_MONTH[(month.get() - 1) as usize]
+            && !(day.get() == 29 && month.get() == 2 && is_leap_year(self.year))
         {
             return false;
         }
@@ -97,28 +115,59 @@ impl FromRaw for Date {
 
 impl ToRaw for Date {}
 
-impl ToSqlInsertionParam for Date {
-    const ARITY: usize = 3;
-    type ParamTypes = (u16, u8, u8);
-    type ColumnNames = (&'static str, &'static str, &'static str); // tuple shorthand does not work here
-    type ColumnTypes = tuple![SqlType; 3];
-
-    fn params(&self) -> Self::ParamTypes {
-        (self.year, self.month, self.day)
+impl SqlColumn for DateData {
+    fn name(&self) -> &'static str {
+        match self {
+            DateData::Year => "year",
+            DateData::Month => "month",
+            DateData::Day => "day",
+        }
     }
 
-    fn tablename() -> &'static str {
-        "datetag"
-    }
-
-    fn column_names() -> Self::ColumnNames {
-        ("year", "month", "day")
-    }
-
-    fn column_types() -> Self::ColumnTypes {
-        (SqlType::Integer, SqlType::Integer, SqlType::Integer)
+    fn info(&self) -> SqlColumnInformation {
+        match self {
+            DateData::Year => SqlColumnInformation {
+                affinity: SqlColumnAffinity::Integer,
+                nullable: false,
+            },
+            DateData::Month => SqlColumnInformation {
+                affinity: SqlColumnAffinity::Integer,
+                nullable: true,
+            },
+            DateData::Day => SqlColumnInformation {
+                affinity: SqlColumnAffinity::Integer,
+                nullable: true,
+            },
+        }
     }
 }
+
+// Each data point needs column-names, a mask for that, tablename, params...
+impl ToSqlInsertionParam for Date {
+    const TABLE: &'static str = "datetag";
+    type Datapoint = DateData;
+
+    fn param(&self, datapoint: Self::Datapoint) -> rusqlite::types::ToSqlOutput {
+        todo!()
+    }
+
+    fn parse_default(text: &str) -> Option<(Self, enumset::EnumSet<Self::Datapoint>)> {
+        todo!()
+    }
+
+    fn parse_with_mask(text: &str, mask: &enumset::EnumSet<Self::Datapoint>) -> Option<Self> {
+        todo!()
+    }
+    // const COLUMNS: [&'static str; 3] = ["year", "month", "day"];
+    // const COLUMN_TYPES: [SqlType; 3] = [SqlType::Integer; 3];
+
+    // type ParamTypes = (u16, u8, u8);
+    // fn params(&self) -> Self::ParamTypes {
+    //     (self.year, self.month, self.day)
+    // }
+}
+
+impl Date {}
 
 mod tests {
     use super::*;

@@ -1,5 +1,7 @@
-use super::{FromRaw, ToRaw, ToSqlInsertionParam};
+use super::{FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
 use bytemuck::{AnyBitPattern, NoUninit};
+use enumset::EnumSetType;
+use rusqlite::types::Type as SqlType;
 use std::{fmt::Display, str::FromStr};
 
 #[derive(NoUninit, AnyBitPattern, Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -18,17 +20,35 @@ impl FromRaw for NoPayload {
 }
 impl ToRaw for NoPayload {}
 
-impl ToSqlInsertionParam for NoPayload {
-    const ARITY: usize = 0;
-    type ParamTypes = ();
-    type ColumnNames = ();
-    type ColumnTypes = ();
+#[derive(EnumSetType, Debug)]
+pub enum NoPayloadData {}
 
-    fn tablename() -> &'static str {
-        "nonetag"
+impl SqlColumn for NoPayloadData {
+    fn name(&self) -> &'static str {
+        unreachable!()
+    }
+    fn info(&self) -> crate::database::SqlColumnInformation {
+        unreachable!()
+    }
+}
+
+impl ToSqlInsertionParam for NoPayload {
+    const TABLE: &'static str = "nonetag";
+    type Datapoint = NoPayloadData;
+
+    fn param(&self, datapoint: Self::Datapoint) -> rusqlite::types::ToSqlOutput {
+        todo!()
     }
 
-    fn params(&self) -> Self::ParamTypes {}
-    fn column_names() -> Self::ColumnNames {}
-    fn column_types() -> Self::ColumnTypes {}
+    fn parse_default(text: &str) -> Option<(Self, enumset::EnumSet<Self::Datapoint>)> {
+        todo!()
+    }
+
+    fn parse_with_mask(text: &str, mask: &enumset::EnumSet<Self::Datapoint>) -> Option<Self> {
+        todo!()
+    }
+    // const COLUMNS: [&'static str; 0] = [];
+    // const COLUMN_TYPES: [SqlType; 0] = [];
+    // type ParamTypes = ();
+    // fn params(&self) -> Self::ParamTypes {}
 }

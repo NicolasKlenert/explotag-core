@@ -22,6 +22,7 @@ figment = { version = "0.10" }                                      # configurat
 skillratings = "0.27"                                               # for score
 bytemuck = { version = "1.22", features = ["derive"] }              # decode/encode tags
 strum = { version = "0.27", features = ["derive"] }                 # enums without payload
+enumset = "1.1"                                                     # enum bitmask
 smartstring = "1.0.1"
 tuples = { version = "1.16.0", features = ["shorthand"] }           # tuple helper methods
 

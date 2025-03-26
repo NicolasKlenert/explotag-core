@@ -19,11 +19,10 @@ pub trait BuildSQL {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>);
 }
 
-pub struct TagCondition {}
-
 #[derive(Debug, PartialEq, Eq)]
 pub struct TagQuery {
     tag: TagId,
+    //TODO: instead of Payloadcondition, use payload and a conditiontype. Also save mask! (this might be saved in payload...)
     condition: PayloadCondition,
 }
 
@@ -37,6 +36,22 @@ impl TagQuery {
 
     pub fn set_condition(&mut self, condition: PayloadCondition) {
         self.condition = condition;
+    }
+}
+
+impl BuildSQL for TagQuery {
+    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
+        inserter.insert_one(
+            " EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?",
+            &self.tag,
+        );
+        if self.condition == PayloadCondition::None {
+            inserter.insert_char(')');
+        } else {
+            inserter.insert_text(" AND (");
+            self.condition.build_sql(inserter);
+            inserter.insert_text("))");
+        }
     }
 }
 
@@ -108,7 +123,7 @@ impl BuildSQL for Query {
 impl BuildSQL for QueryTagToken {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
         match self {
-            QueryTagToken::Tag(tag_query) => todo!(),
+            QueryTagToken::Tag(tag_query) => tag_query.build_sql(inserter),
             QueryTagToken::And => todo!(),
             QueryTagToken::Or => todo!(),
             QueryTagToken::Not => todo!(),
@@ -127,7 +142,7 @@ impl BuildSQL for QueryTagToken {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct QueryDeprecated {
     conditions: Vec<QueryElement>,
-    sort: Option<TagId>,
+    sort: Option<(TagId, PayloadType)>,
     sort_descending: bool,
 }
 
@@ -248,8 +263,10 @@ impl QueryDeprecated {
 impl BuildSQL for QueryDeprecated {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
         inserter.insert_text("SELECT DISTINCT id");
-        if let Some(id) = self.sort.as_ref() {
+        if let Some((id, payload_type)) = self.sort.as_ref() {
             inserter.insert_one(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload", id);
+            todo!()
+            //TODO: payload is not want we want to sort, but the payload given by sort. sort:date{year,month} and default is for sort all columns one after the other.
         }
         inserter.insert_text(" FROM file t1");
         if !self.conditions.is_empty() {

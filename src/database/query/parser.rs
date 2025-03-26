@@ -1,17 +1,11 @@
-use tokio::task::Id;
-
 use super::{
     builder::QueryBuilderError,
-    condition::{PayloadCondition, PayloadConditionType, QueryContextBound},
-    element::QueryElement,
+    condition::PayloadCondition,
     lexer::{Lexer, Token},
     Query, TagQuery,
 };
+use crate::database::query::QueryTagToken;
 use crate::database::tag::{manager::TagManager, Payload, PayloadType};
-use crate::database::{
-    query::QueryTagToken,
-    tag::{date::Date, RangedFromStr},
-};
 
 /**
  * After the Lexer, we need to flatten the tokens.

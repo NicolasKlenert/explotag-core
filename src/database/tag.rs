@@ -3,7 +3,9 @@ use std::str::FromStr;
 use bytemuck::PodCastError;
 use date::Date;
 use datetime::DateTime;
+use enumset::EnumSet;
 use none::NoPayload;
+use rusqlite::types::Type as SqlType;
 use rusqlite::{
     types::{FromSql, FromSqlError, ToSqlOutput},
     ToSql,
@@ -12,11 +14,8 @@ use score::Score;
 use strum::EnumDiscriminants;
 use time::Time;
 
-use super::query::{
-    builder::QueryBuilderError,
-    condition::{PayloadCondition, PayloadConditionType, QueryContextBound},
-    lexer::Token,
-};
+use super::query::builder::QueryBuilderError;
+use super::SqlColumnInformation;
 
 pub mod date;
 pub mod daterange;
@@ -53,30 +52,49 @@ pub trait ToRaw: Sized + bytemuck::NoUninit {
     }
 }
 
-pub trait RangedFromStr: Sized {
-    fn from_str_min(s: &str) -> Result<Self, QueryBuilderError>;
-    fn from_str_max(s: &str) -> Result<Self, QueryBuilderError>;
-
-    fn from_str_bound(s: &str, bound: QueryContextBound) -> Result<Self, QueryBuilderError> {
-        match bound {
-            QueryContextBound::Min => Self::from_str_min(s),
-            QueryContextBound::Max => Self::from_str_max(s),
-            _ => unreachable!(),
-        }
-    }
+pub trait SqlColumn {
+    fn name(&self) -> &'static str;
+    fn info(&self) -> SqlColumnInformation;
 }
+// maybe use an enum dependent on the columns and such -> that is, column type etc it set in the enum.
+// the mask would be an enum-set https://docs.rs/enumset/latest/enumset/
+// param would want a specific enum for the set
+pub trait ToSqlInsertionParam
+where
+    Self: Sized,
+{
+    const TABLE: &'static str;
+    type Datapoint: enumset::EnumSetType + SqlColumn;
 
-pub trait ToSqlInsertionParam {
-    const ARITY: usize;
-    // Must be tuples of arity Self::ARITY.
-    type ParamTypes: tuples::Tuple + rusqlite::Params;
-    type ColumnNames: tuples::TupleSame<&'static str>;
-    type ColumnTypes: tuples::TupleSame<rusqlite::types::Type>;
+    // Must be tuple of arity N.
+    // type ParamTypes: tuples::Tuple + rusqlite::Params;
+    // const COLUMNS: [&'static str; N]; --> done through the enum
+    // const COLUMN_TYPES: [SqlType; N]; --> done through the enum
+    // fn param_types(&self) -> Self::ParamTypes;
 
-    fn params(&self) -> Self::ParamTypes;
-    fn tablename() -> &'static str;
-    fn column_names() -> Self::ColumnNames;
-    fn column_types() -> Self::ColumnTypes;
+    /**
+     * Return the value of the specific datapoint.
+     */
+    fn param(&self, datapoint: Self::Datapoint) -> impl ToSql;
+
+    /**
+     * Parse a string to Self, returning a mask of all datapoints found/interpreted.
+     */
+    fn parse_default(text: &str) -> Option<(Self, EnumSet<Self::Datapoint>)>;
+    fn parse_with_mask(text: &str, mask: &EnumSet<Self::Datapoint>) -> Option<Self>;
+
+    /**
+     * Returns an iterator containting the values of all datapoints in order.
+     */
+    fn params(&self) -> impl ExactSizeIterator<Item = impl ToSql> {
+        EnumSet::<Self::Datapoint>::all()
+            .iter()
+            .map(|datapoint| self.param(datapoint))
+    }
+
+    fn columns() -> impl ExactSizeIterator<Item = Self::Datapoint> {
+        EnumSet::<Self::Datapoint>::all().iter()
+    }
 }
 
 // Not possible

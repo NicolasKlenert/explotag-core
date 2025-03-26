@@ -43,32 +43,17 @@ impl PayloadCondition {
     }
 }
 
-impl PayloadConditionType {
-    /**
-     * Return the direction in which the parser should move in in an unspecified range.
-     *
-     * Example: date > 2024 means not 2024-00-00 but 2024-12-31
-     * Example: date >= 2024 means not 2024-12-31 but 2024-00-00
-     */
-    pub fn bound(&self) -> QueryContextBound {
-        match self {
-            PayloadConditionType::Equal => QueryContextBound::MinMax,
-            PayloadConditionType::NotEqual => QueryContextBound::MinMax,
-            PayloadConditionType::Less => QueryContextBound::Min,
-            PayloadConditionType::GreaterOrEqual => QueryContextBound::Min,
-            PayloadConditionType::LessOrEqual => QueryContextBound::Max,
-            PayloadConditionType::Greater => QueryContextBound::Max,
-            PayloadConditionType::Between => QueryContextBound::MinMax,
-            PayloadConditionType::NotBetween => QueryContextBound::MinMax,
-            PayloadConditionType::None => QueryContextBound::None,
-        }
-    }
-}
-
 impl BuildSQL for PayloadCondition {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
         match self {
             PayloadCondition::Equal(payload) => {
+                match payload {
+                    Payload::None(_) => {}
+                    Payload::Score(score) => todo!(),
+                    Payload::Date(date) => {}
+                    Payload::Time(time) => todo!(),
+                    Payload::DateTime(date_time) => todo!(),
+                }
                 inserter.insert_one(" t2.payload = ?", payload);
             }
             PayloadCondition::NotEqual(payload) => {
@@ -95,11 +80,4 @@ impl BuildSQL for PayloadCondition {
             PayloadCondition::None => {}
         }
     }
-}
-
-pub enum QueryContextBound {
-    None,
-    Min,
-    Max,
-    MinMax,
 }

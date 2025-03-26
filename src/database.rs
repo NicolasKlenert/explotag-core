@@ -4,6 +4,7 @@ mod tag;
 
 // Because creating own database is a lot of work, we use surrealDB for now!
 
+use core::panic;
 use std::{
     error::Error,
     fmt::format,
@@ -13,41 +14,53 @@ use std::{
 use file::{FileHash, FileId};
 use query::{BuildSQL, StatementCreator};
 use tag::{
-    date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, TagId,
+    date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, SqlColumn, TagId,
     ToSqlInsertionParam,
 };
 // use log::kv::ToValue;
+pub use rusqlite::types::Type as SqlType;
 use rusqlite::{Connection, OptionalExtension, Statement, ToSql};
 use tuples::CombinConcat;
+
+/**
+ * This is different to SqlType, as null can not be an affinity
+ */
+pub enum SqlColumnAffinity {
+    Text,
+    Integer,
+    Real,
+    Blob,
+}
+
+pub struct SqlColumnInformation {
+    pub affinity: SqlColumnAffinity,
+    pub nullable: bool,
+}
+
+impl SqlColumnInformation {
+    pub fn to_sql(&self) -> &'static str {
+        if self.nullable {
+            match self.affinity {
+                SqlColumnAffinity::Text => "TEXT",
+                SqlColumnAffinity::Integer => "INTEGER",
+                SqlColumnAffinity::Real => "REAL",
+                SqlColumnAffinity::Blob => "BLOB",
+            }
+        } else {
+            match self.affinity {
+                SqlColumnAffinity::Text => "TEXT NOT NULL",
+                SqlColumnAffinity::Integer => "INTEGER NOT NULL",
+                SqlColumnAffinity::Real => "REAL NOT NULL",
+                SqlColumnAffinity::Blob => "BLOB NOT NULL",
+            }
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct Database {
     conn: Connection,
     folder: PathBuf,
-}
-
-pub struct ParamInserter<'stmt, 'conn> {
-    stmt: &'stmt mut Statement<'conn>,
-    cnt: usize,
-    error: Option<rusqlite::Error>,
-}
-
-impl<'stmt, 'conn> ParamInserter<'stmt, 'conn> {
-    pub fn new(stmt: &'stmt mut Statement<'conn>) -> Self {
-        ParamInserter {
-            stmt,
-            cnt: 0,
-            error: None,
-        }
-    }
-
-    pub fn insert<T: ToSql>(&mut self, param: T) {
-        if self.error.is_none() {
-            if let Err(err) = self.stmt.raw_bind_parameter(self.cnt, param) {
-                self.error = Some(err);
-            }
-        }
-    }
 }
 
 impl Database {
@@ -144,17 +157,44 @@ impl Database {
 
     pub fn add_tag(&self, file: FileId, tag: TagId, payload: Payload) {
         match payload {
-            Payload::None(no_payload) => self.add_tag_with_params(
-                NoPayload::tablename(),
-                (file, tag).concat(no_payload.params()),
-            ),
+            Payload::None(_) => self.add_tag_with_params(NoPayload::TABLE, (file, tag)),
             Payload::Score(score) => todo!(),
             Payload::Date(date) => {
-                self.add_tag_with_params(Date::tablename(), (file, tag).concat(date.params()))
+                self.add_tag_with_iterator(Date::TABLE, file, tag, date.params())
             }
             Payload::Time(time) => todo!(),
             Payload::DateTime(date_time) => todo!(),
         }
+    }
+
+    fn add_tag_with_iterator(
+        &self,
+        tablename: &str,
+        file: FileId,
+        tag: TagId,
+        iter: impl ExactSizeIterator<Item = impl ToSql>,
+    ) {
+        let vars = Self::repeat_vars(iter.len());
+        let sql = format!("INSERT INTO {} VALUES ({})", tablename, vars);
+        let mut stmt = self.conn.prepare(&sql).unwrap();
+
+        // Check parameter count
+        if iter.len() + 2 != stmt.parameter_count() {
+            // return Err(rusqlite::Error::InvalidParameterCount(
+            //     self.params.len(),
+            //     stmt.parameter_count(),
+            // ));
+            panic!("Wrong numbers of parameters!");
+        }
+
+        stmt.raw_bind_parameter(1, file);
+        stmt.raw_bind_parameter(2, tag);
+        let mut cnt = 3;
+        for param in iter {
+            stmt.raw_bind_parameter(cnt, param);
+            cnt += 1;
+        }
+        stmt.raw_execute().expect("Error in add_tag");
     }
 
     fn add_tag_with_params<T: tuples::Tuple + rusqlite::Params>(&self, tablename: &str, params: T) {
@@ -259,53 +299,36 @@ impl Database {
             (),
         )?;
 
-        // create tables for each different tag type -> macro would be nice but maybe later on
-        // NoPayload
-        let sql = format!(
-            "CREATE TABLE IF NOT EXISTS {} (
-            fileid      INTEGER NOT NULL,
-            tagid       INTEGER NOT NULL,
-            FOREIGN KEY (fileid) REFERENCES file (id),
-            FOREIGN KEY (tagid) REFERENCES tag (id),
-            UNIQUE(fileid, tagid)
-        )",
-            NoPayload::tablename()
-        );
-        conn.execute(&sql, ())?;
-
-        // Date
-        let names = Date::column_names();
-        let types = Date::column_types();
-        #[rustfmt::skip]
-        let sql = format!(
-            "CREATE TABLE IF NOT EXISTS {} (
-            fileid      INTEGER NOT NULL,
-            tagid       INTEGER NOT NULL,
-            {}          {},
-            {}          {},
-            {}          {},
-            FOREIGN KEY (fileid) REFERENCES file (id),
-            FOREIGN KEY (tagid) REFERENCES tag (id),
-            UNIQUE(fileid, tagid)
-        )",
-            Date::tablename(),
-            names.0, Self::sql_type_to_str(types.0),
-            names.1, Self::sql_type_to_str(types.1),
-            names.2, Self::sql_type_to_str(types.2)
-        );
-        conn.execute(&sql, ())?;
+        // Create tables for each data type
+        Self::create_table(conn, NoPayload::TABLE, NoPayload::columns())?;
+        Self::create_table(conn, Date::TABLE, Date::columns())?;
 
         Ok(())
     }
 
-    fn sql_type_to_str(sql_type: rusqlite::types::Type) -> &'static str {
-        match sql_type {
-            rusqlite::types::Type::Null => "",
-            rusqlite::types::Type::Integer => "INTEGER NOT NULL",
-            rusqlite::types::Type::Real => "REAL NOT NULL",
-            rusqlite::types::Type::Text => "TEXT",
-            rusqlite::types::Type::Blob => "BLOB",
+    fn create_table(
+        conn: &Connection,
+        table: &str,
+        columns: impl Iterator<Item = impl SqlColumn>,
+    ) -> Result<usize, rusqlite::Error> {
+        let mut sql = format!(
+            "CREATE TABLE IF NOT EXISTS {} (
+            fileid      INTEGER NOT NULL,
+            tagid       INTEGER NOT NULL,",
+            table
+        );
+        for column in columns {
+            sql.push_str(column.name());
+            sql.push_str("          ");
+            sql.push_str(column.info().to_sql());
         }
+        sql.push_str(
+            "FOREIGN KEY (fileid) REFERENCES file (id),
+                    FOREIGN KEY (tagid) REFERENCES tag (id),
+                    UNIQUE(fileid, tagid)
+                    )",
+        );
+        conn.execute(&sql, ())
     }
 
     /**
