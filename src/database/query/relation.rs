@@ -34,3 +34,16 @@ impl Relation {
         }
     }
 }
+
+impl BuildSQL for Relation {
+    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
+        inserter.insert_text(match self {
+            Relation::Equal => "=",
+            Relation::NotEqual => "<>",
+            Relation::Less => "<",
+            Relation::GreaterOrEqual => ">=",
+            Relation::LessOrEqual => "<=",
+            Relation::Greater => ">",
+        });
+    }
+}

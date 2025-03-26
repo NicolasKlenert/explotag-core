@@ -36,6 +36,14 @@ impl FileHash {
     pub fn from_raw(val: u128) -> Self {
         FileHash { hash: val }
     }
+
+    pub fn from_str(text: &str) -> Self {
+        let mut hasher = Xxh3::new();
+        hasher.update(text.as_bytes());
+        FileHash {
+            hash: hasher.digest128(),
+        }
+    }
 }
 
 impl FromSql for FileHash {

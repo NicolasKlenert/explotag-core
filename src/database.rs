@@ -8,11 +8,15 @@ use core::panic;
 use std::{
     error::Error,
     fmt::format,
+    fs::File,
+    io::BufRead,
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
 use file::{FileHash, FileId};
-use query::{BuildSQL, StatementCreator};
+use query::{relation::Relation, BuildSQL, StatementCreator, TagConditionQuery, TagQuery};
+use strum::IntoDiscriminant;
 use tag::{
     date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, SqlColumn, TagId,
     ToSqlInsertionParam,
@@ -102,7 +106,80 @@ impl Database {
     /**
      * Load data from csv file to the database. This is most useful for intergration tests
      */
-    pub fn load_csv(&self) {}
+    pub fn load_csv(&self, path: &Path) -> Result<(), Box<dyn Error>> {
+        // read file and assume filename, tagname and payload
+        let lines = std::io::BufReader::new(File::open(path)?).lines();
+        for line in lines.map_while(Result::ok) {
+            let mut split = line.split(" ");
+            let Some(filename) = split.next() else {
+                return Ok(());
+            };
+            let Some(tagname) = split.next() else {
+                return Err("Line ends abruptly".into());
+            };
+            let payload = match split.next() {
+                Some(payload_string) => {
+                    Payload::from_str(payload_string).map_err(|_| "Payload could not be parsed")?
+                }
+                None => Payload::None(NoPayload::new()),
+            };
+
+            // check if filename exists, if not create
+            let filehash = FileHash::from_str(filename);
+            let fileid = self
+                .get_fileid(filehash)
+                .unwrap_or_else(|| self.insert_fileid(filehash));
+            // check if tag exists, if not create
+            let (tagid, payload_type) = self.get_tag(tagname).unwrap_or_else(|| {
+                (
+                    self.create_tag(tagname, payload.discriminant()),
+                    payload.discriminant(),
+                )
+            });
+            // check if payload types are congruent
+            if payload_type != payload.discriminant() {
+                return Err("Detected Payload Type does not coincide with Tag Type".into());
+            }
+            // add tag
+            self.add_tag(fileid, tagid, payload);
+        }
+        Ok(())
+    }
+
+    pub fn contains_csv(&self, path: &Path) -> Result<bool, Box<dyn Error>> {
+        // check if all tags and payload exists like in the csv
+        let lines = std::io::BufReader::new(File::open(path)?).lines();
+        for line in lines.map_while(Result::ok) {
+            let mut split = line.split(" ");
+            let Some(filename) = split.next() else {
+                return Ok(true);
+            };
+            let Some(tagname) = split.next() else {
+                return Err("Line ends abruptly".into());
+            };
+            let payload = match split.next() {
+                Some(payload_string) => {
+                    Payload::from_str(payload_string).map_err(|_| "Payload could not be parsed")?
+                }
+                None => Payload::None(NoPayload::new()),
+            };
+
+            // check if filename exists, if not error
+            let filehash = FileHash::from_str(filename);
+            let fileid = self.get_fileid(filehash).ok_or("Filename does not exist")?;
+            // check if tag exists, if not error
+            let (tagid, payload_type) = self.get_tag(tagname).ok_or("Tagname does not exist")?;
+            // check if payload types are congruent
+            if payload_type != payload.discriminant() {
+                return Err("Detected Payload Type does not coincide with Tag Type".into());
+            }
+            // check tag
+            if !self.has_tag(fileid, tagid, payload) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 
     /** Add a file to the database. Settings decide if we only move, move and softlink or copy the file.
      * For now: only move. If the file already exists, the hash is the same and we check if both files are the same.
@@ -171,6 +248,20 @@ impl Database {
             Payload::Time(time) => todo!(),
             Payload::DateTime(date_time) => todo!(),
         }
+    }
+
+    pub fn has_tag(&self, file: FileId, tag: TagId, payload: Payload) -> bool {
+        let mut creator = StatementCreator::new();
+        let query = TagQuery::equal(file, tag, payload);
+        query.build_sql(&mut creator);
+        let mut stmt = creator
+            .stmt(&self.conn)
+            .expect("Query does not produce a valid SQL String");
+        creator
+            .exists(&mut stmt)
+            .expect("Could not bind params to Query")
+        // create TagQuery und use that to create SQL
+        // self.conn.prepare("SELECT 1 FROM ?1 WHERE fileid = ?2 AND tagid = ?3 AND payload = ?2")
     }
 
     fn add_tag_with_iterator(
@@ -364,7 +455,7 @@ impl TagManager for Database {
 
 #[cfg(test)]
 mod tests {
-    use crate::database::tag::none::NoPayload;
+    use crate::{database::tag::none::NoPayload, test_file};
 
     use super::{
         tag::{date::Date, score::Score},
@@ -489,5 +580,16 @@ mod tests {
 
         db.close().expect("Could not close database");
         dir.close().expect("Could not delete temp directory");
+    }
+
+    #[test]
+    fn database_load_and_check_csv() {
+        //TODO: check if this test works -> we need to implement payload.build_sql()
+        let db = Database::dummy().unwrap();
+        db.load_csv(test_file!("db.csv"))
+            .expect("loading db.csv should work");
+        assert!(db
+            .contains_csv(test_file!("db.csv"))
+            .expect("Checking CSV should work"));
     }
 }

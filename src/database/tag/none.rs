@@ -20,6 +20,18 @@ impl FromRaw for NoPayload {
 }
 impl ToRaw for NoPayload {}
 
+impl FromStr for NoPayload {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.is_empty() {
+            Ok(NoPayload::new())
+        } else {
+            Err(())
+        }
+    }
+}
+
 #[derive(EnumSetType, Debug)]
 pub enum NoPayloadData {}
 

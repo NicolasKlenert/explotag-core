@@ -1,4 +1,7 @@
-use super::tag::{Payload, PayloadType, TagId};
+use super::{
+    file::FileId,
+    tag::{Payload, PayloadType, TagId},
+};
 // use builder::QueryBuilder;
 use condition::PayloadCondition;
 use lexer::Token;
@@ -6,6 +9,7 @@ use operator::BooleanOperator;
 use relation::Relation;
 use smallvec::SmallVec;
 pub use statement::StatementCreator;
+use strum::IntoDiscriminant;
 
 pub mod ascii;
 pub mod builder;
@@ -18,6 +22,42 @@ mod statement;
 
 pub trait BuildSQL {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct TagQuery {
+    file: FileId,
+    tag: TagId,
+    relation: Relation,
+    payload: Payload,
+}
+
+impl TagQuery {
+    pub fn equal(file: FileId, tag: TagId, payload: Payload) -> Self {
+        Self {
+            file,
+            tag,
+            relation: Relation::Equal,
+            payload,
+        }
+    }
+}
+
+impl BuildSQL for TagQuery {
+    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
+        let sql = format!(
+            "SELECT 1 FROM {} t2 WHERE t2.fileid = ? AND t2.tagid = ?",
+            self.payload.discriminant().tablename()
+        );
+        inserter.insert_two(&sql, &self.file, &self.tag);
+        if matches!(self.payload, Payload::None(_)) {
+            return;
+        }
+        inserter.insert_text(" AND ");
+        self.payload.discriminant().build_sql_columns(inserter);
+        self.relation.build_sql(inserter);
+        self.payload.build_sql(inserter);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -38,14 +78,14 @@ impl BuildSQL for QueryConditionToken {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct TagQuery {
+pub struct TagConditionQuery {
     tag: TagId,
     conditions: SmallVec<[QueryConditionToken; 3]>,
 }
 
-impl TagQuery {
+impl TagConditionQuery {
     pub fn new(id: TagId) -> Self {
-        TagQuery {
+        TagConditionQuery {
             tag: id,
             conditions: SmallVec::new(),
         }
@@ -56,7 +96,7 @@ impl TagQuery {
     }
 }
 
-impl BuildSQL for TagQuery {
+impl BuildSQL for TagConditionQuery {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
         inserter.insert_one(
             " EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?",
@@ -76,7 +116,7 @@ impl BuildSQL for TagQuery {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum QueryTagToken {
-    Tag(TagQuery),
+    Tag(TagConditionQuery),
     And,
     Or,
     Not,

@@ -15,6 +15,7 @@ use strum::EnumDiscriminants;
 use time::Time;
 
 use super::query::builder::QueryBuilderError;
+use super::query::StatementCreator;
 use super::SqlColumnInformation;
 
 pub mod date;
@@ -88,9 +89,7 @@ where
      * Returns an iterator containting the values of all datapoints in order.
      */
     fn params(&self) -> impl ExactSizeIterator<Item = impl ToSql> {
-        EnumSet::<Self::Datapoint>::all()
-            .iter()
-            .map(|datapoint| self.param(datapoint))
+        Self::columns().map(|datapoint| self.param(datapoint))
     }
 
     fn columns() -> impl ExactSizeIterator<Item = Self::Datapoint> {
@@ -132,6 +131,43 @@ impl PayloadType {
         }
     }
 
+    pub fn tablename(&self) -> &'static str {
+        match self {
+            PayloadType::None => NoPayload::TABLE,
+            PayloadType::Date => Date::TABLE,
+            _ => todo!(),
+        }
+    }
+
+    pub fn build_sql_columns<'a>(&self, inserter: &mut StatementCreator<'a>) {
+        match self {
+            PayloadType::None => self.build_sql_columns_with_iter(inserter, NoPayload::columns()),
+            PayloadType::Date => self.build_sql_columns_with_iter(inserter, Date::columns()),
+            _ => todo!(),
+        }
+    }
+
+    // TODO: this logic should be inside the SQLInsertionParam trait (there we can specifically use EnumSet)
+    fn build_sql_columns_with_iter<'a, I>(
+        &self,
+        inserter: &mut StatementCreator<'a>,
+        mut columns: I,
+    ) where
+        I: ExactSizeIterator<Item: SqlColumn>,
+    {
+        if columns.len() == 1 {
+            inserter.insert_text(columns.next().unwrap().name());
+        } else if columns.len() > 1 {
+            inserter.insert_char('(');
+            inserter.insert_text(columns.next().unwrap().name());
+            for column in columns {
+                inserter.insert_char(',');
+                inserter.insert_text(column.name());
+            }
+            inserter.insert_char(')');
+        }
+    }
+
     // TODO: we might not need the extra question about blob.is_empty
     pub fn with_raw(&self, blob: &[u8]) -> Result<Payload, TagError> {
         match self {
@@ -162,6 +198,49 @@ impl Payload {
             Payload::Date(date) => date.to_raw(),
             Payload::Time(time) => time.to_raw(),
             Payload::DateTime(datetime) => datetime.to_raw(),
+        }
+    }
+
+    pub fn build_sql<'a>(&self, inserter: &mut StatementCreator<'a>) {
+        todo!();
+        // match self {
+        //     PayloadType::None => self.build_sql_with_iter(inserter, NoPayload::columns()),
+        //     PayloadType::Date => self.build_sql_with_iter(inserter, Date::columns()),
+        //     _ => todo!(),
+        // }
+    }
+
+    fn build_sql_with_iter<'a, I>(&self, inserter: &mut StatementCreator<'a>, mut columns: I)
+    where
+        I: ExactSizeIterator<Item: SqlColumn>,
+    {
+        todo!();
+        // if columns.len() == 1 {
+        //     inserter.insert_text(columns.next().unwrap().name());
+        // } else if columns.len() > 1 {
+        //     inserter.insert_char('(');
+        //     inserter.insert_text(columns.next().unwrap().name());
+        //     for column in columns {
+        //         inserter.insert_char(',');
+        //         inserter.insert_text(column.name());
+        //     }
+        //     inserter.insert_char(')');
+        // }
+    }
+}
+
+impl FromStr for Payload {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if let Ok(payload) = NoPayload::from_str(s) {
+            Ok(Payload::None(payload))
+        } else if let Ok(payload) = Score::from_str(s) {
+            Ok(Payload::Score(payload))
+        } else if let Ok(payload) = Date::from_str(s) {
+            Ok(Payload::Date(payload))
+        } else {
+            Err(())
         }
     }
 }

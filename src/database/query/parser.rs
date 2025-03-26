@@ -3,7 +3,7 @@ use super::{
     condition::PayloadCondition,
     lexer::{Lexer, Token},
     relation::Relation,
-    Query, QueryConditionToken, TagQuery,
+    Query, QueryConditionToken, TagConditionQuery,
 };
 use crate::database::tag::{manager::TagManager, Payload, PayloadType};
 use crate::database::{query::QueryTagToken, tag::TagId};
@@ -99,7 +99,7 @@ where
         Ok(())
     }
 
-    fn tag(&mut self) -> Result<TagQuery, QueryBuilderError> {
+    fn tag(&mut self) -> Result<TagConditionQuery, QueryBuilderError> {
         // find location of next tag or end -> strictly speaking this is only necessary when we allow for multiple conditions
         let mut next_tag = self.head + 1;
         while next_tag < self.tokens.len() && !matches!(self.tokens[next_tag], Token::Ident(_)) {
@@ -115,7 +115,10 @@ where
         Self::parse_tag(&self.tokens[from..=last_cond], self.tagmanager)
     }
 
-    pub fn parse_tag(tokens: &[Token], tagmanager: &'a T) -> Result<TagQuery, QueryBuilderError> {
+    pub fn parse_tag(
+        tokens: &[Token],
+        tagmanager: &'a T,
+    ) -> Result<TagConditionQuery, QueryBuilderError> {
         let Token::Ident(name) = &tokens[0] else {
             return Err(QueryBuilderError::NoTagForCondition);
         };
@@ -131,7 +134,7 @@ where
 pub struct ConditionParser<'a> {
     tokens: &'a [Token],
     payload_type: PayloadType,
-    tag: TagQuery,
+    tag: TagConditionQuery,
     negation: bool,
     boolean_connection: bool,
     bracket_count: usize,
@@ -142,7 +145,7 @@ impl<'a> ConditionParser<'a> {
         Self {
             tokens,
             payload_type,
-            tag: TagQuery::new(tag),
+            tag: TagConditionQuery::new(tag),
             negation: false,
             boolean_connection: true,
             bracket_count: 0,
@@ -161,7 +164,7 @@ impl<'a> ConditionParser<'a> {
         tokens: &'a [Token],
         tag: TagId,
         payload_type: PayloadType,
-    ) -> Result<TagQuery, QueryBuilderError> {
+    ) -> Result<TagConditionQuery, QueryBuilderError> {
         let mut parser = Self::new(tokens, tag, payload_type);
 
         if payload_type == PayloadType::None && tokens.is_empty() {
@@ -349,7 +352,7 @@ mod tests {
         ];
         let manager = MockTagmanager::new();
         let result = Parser::parse_tag(&tokens, &manager).expect("tag parsing error");
-        let expected = TagQuery {
+        let expected = TagConditionQuery {
             tag: 27.into(),
             conditions: smallvec![
                 QueryConditionToken::Relation(Relation::Equal),
@@ -364,7 +367,7 @@ mod tests {
         let input = "score=500";
         let manager = MockTagmanager::new();
         let result = Parser::parse(&manager, input).expect("should not have an error");
-        let expected = Query::with_tokens(vec![QueryTagToken::Tag(TagQuery {
+        let expected = Query::with_tokens(vec![QueryTagToken::Tag(TagConditionQuery {
             tag: 27.into(),
             conditions: smallvec![
                 QueryConditionToken::Relation(Relation::Equal),
@@ -380,7 +383,7 @@ mod tests {
         let manager = MockTagmanager::new();
         let result = Parser::parse(&manager, input).expect("should not have an error");
         let expected = Query::with_tokens(vec![
-            QueryTagToken::Tag(TagQuery {
+            QueryTagToken::Tag(TagConditionQuery {
                 tag: 27.into(),
                 conditions: smallvec![
                     QueryConditionToken::Relation(Relation::Equal),
@@ -388,13 +391,13 @@ mod tests {
                 ],
             }),
             QueryTagToken::And,
-            QueryTagToken::Tag(TagQuery {
+            QueryTagToken::Tag(TagConditionQuery {
                 tag: 42.into(),
                 conditions: smallvec![],
             }),
             QueryTagToken::And,
             QueryTagToken::Not,
-            QueryTagToken::Tag(TagQuery {
+            QueryTagToken::Tag(TagConditionQuery {
                 tag: 105.into(),
                 conditions: smallvec![],
             }),
@@ -408,7 +411,7 @@ mod tests {
         let manager = MockTagmanager::new();
         let result = Parser::parse(&manager, input).expect("should not have an error");
         let expected = Query::with_tokens(vec![
-            QueryTagToken::Tag(TagQuery {
+            QueryTagToken::Tag(TagConditionQuery {
                 tag: 27.into(),
                 conditions: smallvec![
                     QueryConditionToken::Relation(Relation::Equal),
@@ -416,13 +419,13 @@ mod tests {
                 ],
             }),
             QueryTagToken::And,
-            QueryTagToken::Tag(TagQuery {
+            QueryTagToken::Tag(TagConditionQuery {
                 tag: 42.into(),
                 conditions: smallvec![],
             }),
             QueryTagToken::And,
             QueryTagToken::Not,
-            QueryTagToken::Tag(TagQuery {
+            QueryTagToken::Tag(TagConditionQuery {
                 tag: 105.into(),
                 conditions: smallvec![],
             }),
