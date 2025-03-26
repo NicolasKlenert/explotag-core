@@ -22,6 +22,7 @@ pub mod daterange;
 pub mod datetime;
 pub mod manager;
 pub mod none;
+pub mod optionparse;
 pub mod score;
 pub mod time;
 

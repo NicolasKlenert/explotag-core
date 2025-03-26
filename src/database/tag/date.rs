@@ -1,6 +1,6 @@
 use crate::database::{query::builder::QueryBuilderError, SqlColumnAffinity, SqlColumnInformation};
 
-use super::{FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
+use super::{optionparse::OptionParseExt, FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
 use bytemuck::{AnyBitPattern, NoUninit};
 use enumset::EnumSetType;
 use rusqlite::types::Type as SqlType;
@@ -31,14 +31,26 @@ pub const fn is_leap_year(year: u16) -> bool {
 
 impl Date {
     /**
-     * Create a new date. Checks if the date is valid.
+     * Create a new date. Checks if the date is valid. None is set when we got 0.
      */
     pub fn new(year: u16, month: u8, day: u8) -> Option<Self> {
         let unsafe_date = Date {
             year,
-            month: NonZeroU8::new(month),
-            day: NonZeroU8::new(day),
+            month: Some(NonZeroU8::new(month)?),
+            day: Some(NonZeroU8::new(day)?),
         };
+        if !unsafe_date.validate() {
+            return None;
+        }
+        Some(unsafe_date)
+    }
+
+    pub fn new_optional(
+        year: u16,
+        month: Option<NonZeroU8>,
+        day: Option<NonZeroU8>,
+    ) -> Option<Self> {
+        let unsafe_date = Date { year, month, day };
         if !unsafe_date.validate() {
             return None;
         }
@@ -71,8 +83,18 @@ impl Date {
 impl FromStr for Date {
     type Err = ();
 
+    /**
+     * Parse the string and assume the mask to be full (all datapoints must exist (optional none is "?"))
+     */
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        todo!()
+        let mut values = s.split("-");
+        let year = values.next().ok_or(())?.parse().map_err(|_| ())?;
+        let month = (Option::<_>::from_str(values.next().ok_or(())?)).map_err(|_| ())?;
+        let day = (Option::<_>::from_str(values.next().ok_or(())?)).map_err(|_| ())?;
+        if values.next().is_some() {
+            return Err(());
+        }
+        Date::new_optional(year, month, day).ok_or(())
     }
 }
 
@@ -175,5 +197,26 @@ mod tests {
     fn display_date() {
         let date = Date::new(2024, 8, 5).unwrap();
         assert_eq!(date.to_string(), "2024-08-05");
+    }
+
+    #[test]
+    fn parse() {
+        let input = "2024-05-02";
+        assert_eq!(
+            input.parse::<Date>().unwrap(),
+            Date::new(2024, 5, 2).unwrap()
+        );
+
+        let input = "2024-03-?";
+        assert_eq!(
+            input.parse::<Date>().unwrap(),
+            Date::new_optional(2024, NonZeroU8::new(3), None).unwrap()
+        );
+
+        let input = "2024-03";
+        assert!(input.parse::<Date>().is_err());
+
+        let input = "2024-03-00";
+        assert!(input.parse::<Date>().is_err());
     }
 }

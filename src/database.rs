@@ -99,6 +99,11 @@ impl Database {
         })
     }
 
+    /**
+     * Load data from csv file to the database. This is most useful for intergration tests
+     */
+    pub fn load_csv(&self) {}
+
     /** Add a file to the database. Settings decide if we only move, move and softlink or copy the file.
      * For now: only move. If the file already exists, the hash is the same and we check if both files are the same.
      *
