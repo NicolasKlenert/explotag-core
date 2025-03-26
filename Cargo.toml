@@ -23,7 +23,8 @@ skillratings = "0.27"                                               # for score
 bytemuck = { version = "1.22", features = ["derive"] }              # decode/encode tags
 strum = { version = "0.27", features = ["derive"] }                 # enums without payload
 enumset = "1.1"                                                     # enum bitmask
-smartstring = "1.0.1"
+smartstring = "1.0.1"                                               # string optimization
+smallvec = "1.14"                                                   # vector optimization
 
 [dev-dependencies]
 tempfile = "3.17" # create temp file and directories

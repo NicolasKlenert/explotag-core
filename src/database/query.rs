@@ -3,6 +3,7 @@ use super::tag::{Payload, PayloadType, TagId};
 use condition::PayloadCondition;
 use lexer::Token;
 use operator::BooleanOperator;
+use smallvec::SmallVec;
 pub use statement::StatementCreator;
 
 pub mod ascii;
@@ -21,8 +22,7 @@ pub trait BuildSQL {
 #[derive(Debug, PartialEq, Eq)]
 pub struct TagQuery {
     tag: TagId,
-    //TODO: instead of Payloadcondition, use payload and a conditiontype. Also save mask! (this might be saved in payload...)
-    condition: PayloadCondition,
+    conditions: SmallVec<[PayloadCondition; 2]>,
 }
 
 //TODO: change TagQuery such that it has a list of conditions. Each condition is a relation and a payload.
@@ -30,12 +30,12 @@ impl TagQuery {
     pub fn new(id: TagId) -> Self {
         TagQuery {
             tag: id,
-            condition: PayloadCondition::None,
+            conditions: SmallVec::new(),
         }
     }
 
-    pub fn set_condition(&mut self, condition: PayloadCondition) {
-        self.condition = condition;
+    pub fn push_condition(&mut self, condition: PayloadCondition) {
+        self.conditions.push(condition);
     }
 }
 
@@ -45,11 +45,13 @@ impl BuildSQL for TagQuery {
             " EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?",
             &self.tag,
         );
-        if self.condition == PayloadCondition::None {
+        if self.conditions.is_empty() {
             inserter.insert_char(')');
         } else {
             inserter.insert_text(" AND (");
-            self.condition.build_sql(inserter);
+            for condition in &self.conditions {
+                condition.build_sql(inserter);
+            }
             inserter.insert_text("))");
         }
     }

@@ -2,10 +2,11 @@ use super::{
     builder::QueryBuilderError,
     condition::PayloadCondition,
     lexer::{Lexer, Token},
+    relation::Relation,
     Query, TagQuery,
 };
-use crate::database::query::QueryTagToken;
 use crate::database::tag::{manager::TagManager, Payload, PayloadType};
+use crate::database::{query::QueryTagToken, tag::TagId};
 
 /**
  * After the Lexer, we need to flatten the tokens.
@@ -123,100 +124,120 @@ where
             .get(name)
             .ok_or(QueryBuilderError::InvalidTagName)?;
 
-        let mut tag = TagQuery::new(id);
-        tag.set_condition(Self::parse_condition(&tokens[1..], payload_type)?);
-
-        Ok(tag)
-    }
-
-    fn parse_condition(
-        tokens: &[Token],
-        payload_type: PayloadType,
-    ) -> Result<PayloadCondition, QueryBuilderError> {
-        ConditionParser::parse(tokens, payload_type)
+        ConditionParser::parse(&tokens[1..], id, payload_type)
     }
 }
 
-pub struct ConditionParser {}
+pub struct ConditionParser<'a> {
+    tokens: &'a [Token],
+    payload_type: PayloadType,
+    tag: TagQuery,
+    negation: bool,
+}
 
-impl ConditionParser {
+impl<'a> ConditionParser<'a> {
+    fn new(tokens: &'a [Token], tag: TagId, payload_type: PayloadType) -> ConditionParser<'a> {
+        Self {
+            tokens,
+            payload_type,
+            tag: TagQuery::new(tag),
+            negation: false,
+        }
+    }
+
+    fn advance(&mut self) {
+        self.tokens = &self.tokens[1..];
+    }
+
+    fn advance_by(&mut self, offset: usize) {
+        self.tokens = &self.tokens[offset..]
+    }
+
     pub fn parse(
-        tokens: &[Token],
+        tokens: &'a [Token],
+        tag: TagId,
         payload_type: PayloadType,
-    ) -> Result<PayloadCondition, QueryBuilderError> {
-        if payload_type == PayloadType::None && tokens.len() == 0 {
-            return Ok(PayloadCondition::None);
-        }
-        Self::not(tokens, payload_type)
-    }
+    ) -> Result<TagQuery, QueryBuilderError> {
+        let mut parser = Self::new(tokens, tag, payload_type);
 
-    fn not(
-        tokens: &[Token],
-        payload_type: PayloadType,
-    ) -> Result<PayloadCondition, QueryBuilderError> {
-        if tokens.len() == 0 {
+        if payload_type == PayloadType::None && tokens.is_empty() {
+            return Ok(parser.tag);
+        } else if payload_type == PayloadType::None || tokens.is_empty() {
             return Err(QueryBuilderError::InvalidPayload);
         }
-        if Token::Not == tokens[0] {
-            Ok(Self::relation(&tokens[1..], payload_type)?.negate())
-        } else {
-            Self::relation(tokens, payload_type)
+
+        while !parser.tokens.is_empty() {
+            parser.not()?;
         }
+        Ok(parser.tag)
     }
 
-    fn relation(
-        tokens: &[Token],
-        payload_type: PayloadType,
-    ) -> Result<PayloadCondition, QueryBuilderError> {
-        if tokens.len() == 0 {
+    fn not(&mut self) -> Result<(), QueryBuilderError> {
+        if Token::Not == self.tokens[0] {
+            self.advance();
+            self.negation = !self.negation;
+        }
+        self.relation()?;
+        Ok(())
+    }
+
+    fn relation(&mut self) -> Result<(), QueryBuilderError> {
+        if self.tokens.is_empty() {
             return Err(QueryBuilderError::InvalidPayload);
         }
-        match tokens[0] {
+        match self.tokens[0] {
             Token::Equal
             | Token::NotEqual
             | Token::Less
             | Token::LessOrEqual
             | Token::Greater
-            | Token::GreaterOrEqual => Self::unary_relation(tokens, payload_type),
-            Token::Between => Self::between(tokens, payload_type),
-            _ => Err(QueryBuilderError::InvalidPayload),
-        }
-    }
-
-    fn unary_relation(
-        tokens: &[Token],
-        payload_type: PayloadType,
-    ) -> Result<PayloadCondition, QueryBuilderError> {
-        if tokens.len() != 2 {
-            return Err(QueryBuilderError::InvalidPayload);
-        }
-        let payload = Self::payload(&tokens[1], payload_type)?;
-
-        Ok(match tokens[0] {
-            Token::Equal => PayloadCondition::Equal(payload),
-            Token::NotEqual => PayloadCondition::NotEqual(payload),
-            Token::Less => PayloadCondition::Less(payload),
-            Token::LessOrEqual => PayloadCondition::LessOrEqual(payload),
-            Token::Greater => PayloadCondition::Greater(payload),
-            Token::GreaterOrEqual => PayloadCondition::GreaterOrEqual(payload),
+            | Token::GreaterOrEqual => self.unary_relation()?,
+            Token::Between => self.between()?,
             _ => return Err(QueryBuilderError::InvalidPayload),
-        })
+        };
+        self.negation = false;
+        Ok(())
     }
 
-    fn between(
-        tokens: &[Token],
-        payload_type: PayloadType,
-    ) -> Result<PayloadCondition, QueryBuilderError> {
-        if tokens.len() != 4 {
+    fn unary_relation(&mut self) -> Result<(), QueryBuilderError> {
+        if self.tokens.len() < 2 {
             return Err(QueryBuilderError::InvalidPayload);
         }
-        if tokens[2] != Token::And {
+        let mut relation = match self.tokens[0] {
+            Token::Equal => Relation::Equal,
+            Token::NotEqual => Relation::NotEqual,
+            Token::Less => Relation::Less,
+            Token::LessOrEqual => Relation::LessOrEqual,
+            Token::Greater => Relation::Greater,
+            Token::GreaterOrEqual => Relation::GreaterOrEqual,
+            _ => return Err(QueryBuilderError::InvalidPayload),
+        }
+        .negate_if(self.negation);
+
+        let payload = Self::payload(&self.tokens[1], self.payload_type)?;
+        self.tag
+            .push_condition(PayloadCondition { relation, payload });
+        self.advance_by(2);
+        Ok(())
+    }
+
+    fn between(&mut self) -> Result<(), QueryBuilderError> {
+        if self.tokens.len() < 4 {
             return Err(QueryBuilderError::InvalidPayload);
         }
-        Ok(PayloadCondition::Between(
-            Self::payload(&tokens[1], payload_type)?,
-            Self::payload(&tokens[3], payload_type)?,
-        ))
+        if self.tokens[2] != Token::And {
+            return Err(QueryBuilderError::InvalidPayload);
+        }
+        self.tag.push_condition(PayloadCondition {
+            relation: Relation::GreaterOrEqual.negate_if(self.negation),
+            payload: Self::payload(&self.tokens[1], self.payload_type)?,
+        });
+        self.tag.push_condition(PayloadCondition {
+            relation: Relation::LessOrEqual.negate_if(self.negation),
+            payload: Self::payload(&self.tokens[3], self.payload_type)?,
+        });
+        self.advance_by(4);
+        Ok(())
     }
 
     fn payload(token: &Token, payload_type: PayloadType) -> Result<Payload, QueryBuilderError> {
@@ -229,6 +250,8 @@ impl ConditionParser {
 
 #[cfg(test)]
 mod tests {
+    use smallvec::smallvec;
+
     use super::*;
     use crate::database::tag::{score::Score, TagId};
 
@@ -261,17 +284,11 @@ mod tests {
         let result = Parser::parse_tag(&tokens, &manager).expect("tag parsing error");
         let expected = TagQuery {
             tag: 27.into(),
-            condition: PayloadCondition::Equal(Payload::Score(Score::with_rating(500.0))),
+            conditions: smallvec![PayloadCondition {
+                relation: Relation::Equal,
+                payload: Payload::Score(Score::with_rating(500.0))
+            }],
         };
-        assert_eq!(result, expected);
-    }
-
-    #[test]
-    fn condition_parser() {
-        let tokens = vec![Token::Equal, Token::Numerical("500".into())];
-        let result =
-            ConditionParser::parse(&tokens, PayloadType::Score).expect("should not have an error");
-        let expected = PayloadCondition::Equal(Payload::Score(Score::with_rating(500.0)));
         assert_eq!(result, expected);
     }
 
@@ -282,7 +299,10 @@ mod tests {
         let result = Parser::parse(&manager, input).expect("should not have an error");
         let expected = Query::with_tokens(vec![QueryTagToken::Tag(TagQuery {
             tag: 27.into(),
-            condition: PayloadCondition::Equal(Payload::Score(Score::with_rating(500.0))),
+            conditions: smallvec![PayloadCondition {
+                relation: Relation::Equal,
+                payload: Payload::Score(Score::with_rating(500.0))
+            }],
         })]);
         assert_eq!(result, expected);
     }
@@ -295,18 +315,21 @@ mod tests {
         let expected = Query::with_tokens(vec![
             QueryTagToken::Tag(TagQuery {
                 tag: 27.into(),
-                condition: PayloadCondition::Equal(Payload::Score(Score::with_rating(500.0))),
+                conditions: smallvec![PayloadCondition {
+                    relation: Relation::Equal,
+                    payload: Payload::Score(Score::with_rating(500.0))
+                }],
             }),
             QueryTagToken::And,
             QueryTagToken::Tag(TagQuery {
                 tag: 42.into(),
-                condition: PayloadCondition::None,
+                conditions: smallvec![],
             }),
             QueryTagToken::And,
             QueryTagToken::Not,
             QueryTagToken::Tag(TagQuery {
                 tag: 105.into(),
-                condition: PayloadCondition::None,
+                conditions: smallvec![],
             }),
         ]);
         assert_eq!(result, expected);
@@ -320,18 +343,21 @@ mod tests {
         let expected = Query::with_tokens(vec![
             QueryTagToken::Tag(TagQuery {
                 tag: 27.into(),
-                condition: PayloadCondition::Equal(Payload::Score(Score::with_rating(500.0))),
+                conditions: smallvec![PayloadCondition {
+                    relation: Relation::Equal,
+                    payload: Payload::Score(Score::with_rating(500.0))
+                }],
             }),
             QueryTagToken::And,
             QueryTagToken::Tag(TagQuery {
                 tag: 42.into(),
-                condition: PayloadCondition::None,
+                conditions: smallvec![],
             }),
             QueryTagToken::And,
             QueryTagToken::Not,
             QueryTagToken::Tag(TagQuery {
                 tag: 105.into(),
-                condition: PayloadCondition::None,
+                conditions: smallvec![],
             }),
         ]);
         assert_eq!(result, expected);
