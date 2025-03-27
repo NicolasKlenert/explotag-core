@@ -5,7 +5,6 @@ use date::Date;
 use datetime::DateTime;
 use enumset::EnumSet;
 use none::NoPayload;
-use rusqlite::types::Type as SqlType;
 use rusqlite::{
     types::{FromSql, FromSqlError, ToSqlOutput},
     ToSql,
@@ -77,13 +76,48 @@ where
     /**
      * Return the value of the specific datapoint.
      */
-    fn param(&self, datapoint: Self::Datapoint) -> impl ToSql;
+    fn param(&self, datapoint: Self::Datapoint) -> ToSqlOutput;
 
     /**
      * Parse a string to Self, returning a mask of all datapoints found/interpreted.
      */
     fn parse_default(text: &str) -> Option<(Self, EnumSet<Self::Datapoint>)>;
     fn parse_with_mask(text: &str, mask: &EnumSet<Self::Datapoint>) -> Option<Self>;
+
+    fn build_sql_columns(mask: EnumSet<Self::Datapoint>, inserter: &mut StatementCreator<'_>) {
+        let mut iter = mask.iter();
+        #[allow(clippy::comparison_chain)]
+        if mask.len() == 1 {
+            inserter.insert_text(iter.next().unwrap().name());
+        } else if mask.len() > 1 {
+            inserter.insert_char('(');
+            inserter.insert_text(iter.next().unwrap().name());
+            for column in mask {
+                inserter.insert_char(',');
+                inserter.insert_text(column.name());
+            }
+            inserter.insert_char(')');
+        }
+    }
+
+    fn buil_sql_params<'a>(
+        &'a self,
+        mask: EnumSet<Self::Datapoint>,
+        inserter: &mut StatementCreator<'a>,
+    ) {
+        let mut iter = mask.iter();
+        #[allow(clippy::comparison_chain)]
+        if mask.len() == 1 {
+            inserter.insert_text(iter.next().unwrap().name());
+        } else if mask.len() > 1 {
+            inserter.insert_char('(');
+            inserter.insert_text(iter.next().unwrap().name());
+            for column in mask {
+                inserter.insert_one(",?", self.param(column));
+            }
+            inserter.insert_char(')');
+        }
+    }
 
     /**
      * Returns an iterator containting the values of all datapoints in order.
@@ -141,30 +175,9 @@ impl PayloadType {
 
     pub fn build_sql_columns<'a>(&self, inserter: &mut StatementCreator<'a>) {
         match self {
-            PayloadType::None => self.build_sql_columns_with_iter(inserter, NoPayload::columns()),
-            PayloadType::Date => self.build_sql_columns_with_iter(inserter, Date::columns()),
+            PayloadType::None => NoPayload::build_sql_columns(EnumSet::all(), inserter),
+            PayloadType::Date => Date::build_sql_columns(EnumSet::all(), inserter),
             _ => todo!(),
-        }
-    }
-
-    // TODO: this logic should be inside the SQLInsertionParam trait (there we can specifically use EnumSet)
-    fn build_sql_columns_with_iter<'a, I>(
-        &self,
-        inserter: &mut StatementCreator<'a>,
-        mut columns: I,
-    ) where
-        I: ExactSizeIterator<Item: SqlColumn>,
-    {
-        if columns.len() == 1 {
-            inserter.insert_text(columns.next().unwrap().name());
-        } else if columns.len() > 1 {
-            inserter.insert_char('(');
-            inserter.insert_text(columns.next().unwrap().name());
-            for column in columns {
-                inserter.insert_char(',');
-                inserter.insert_text(column.name());
-            }
-            inserter.insert_char(')');
         }
     }
 
@@ -201,31 +214,12 @@ impl Payload {
         }
     }
 
-    pub fn build_sql<'a>(&self, inserter: &mut StatementCreator<'a>) {
-        todo!();
-        // match self {
-        //     PayloadType::None => self.build_sql_with_iter(inserter, NoPayload::columns()),
-        //     PayloadType::Date => self.build_sql_with_iter(inserter, Date::columns()),
-        //     _ => todo!(),
-        // }
-    }
-
-    fn build_sql_with_iter<'a, I>(&self, inserter: &mut StatementCreator<'a>, mut columns: I)
-    where
-        I: ExactSizeIterator<Item: SqlColumn>,
-    {
-        todo!();
-        // if columns.len() == 1 {
-        //     inserter.insert_text(columns.next().unwrap().name());
-        // } else if columns.len() > 1 {
-        //     inserter.insert_char('(');
-        //     inserter.insert_text(columns.next().unwrap().name());
-        //     for column in columns {
-        //         inserter.insert_char(',');
-        //         inserter.insert_text(column.name());
-        //     }
-        //     inserter.insert_char(')');
-        // }
+    pub fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
+        match self {
+            Payload::None(nopayload) => nopayload.buil_sql_params(EnumSet::all(), inserter),
+            Payload::Date(date) => date.buil_sql_params(EnumSet::all(), inserter),
+            _ => todo!(),
+        }
     }
 }
 

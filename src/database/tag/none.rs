@@ -1,8 +1,8 @@
 use super::{FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
 use bytemuck::{AnyBitPattern, NoUninit};
 use enumset::EnumSetType;
-use rusqlite::types::Type as SqlType;
-use std::{fmt::Display, str::FromStr};
+use rusqlite::types::ToSqlOutput;
+use std::str::FromStr;
 
 #[derive(NoUninit, AnyBitPattern, Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[repr(C)]
@@ -48,15 +48,15 @@ impl ToSqlInsertionParam for NoPayload {
     const TABLE: &'static str = "nonetag";
     type Datapoint = NoPayloadData;
 
-    fn param(&self, datapoint: Self::Datapoint) -> rusqlite::types::ToSqlOutput {
-        todo!()
+    fn param(&self, _: Self::Datapoint) -> ToSqlOutput {
+        unreachable!()
     }
 
     fn parse_default(text: &str) -> Option<(Self, enumset::EnumSet<Self::Datapoint>)> {
         todo!()
     }
 
-    fn parse_with_mask(text: &str, mask: &enumset::EnumSet<Self::Datapoint>) -> Option<Self> {
+    fn parse_with_mask(text: &str, _: &enumset::EnumSet<Self::Datapoint>) -> Option<Self> {
         todo!()
     }
     // const COLUMNS: [&'static str; 0] = [];

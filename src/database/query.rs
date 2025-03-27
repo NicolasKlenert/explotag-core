@@ -7,6 +7,7 @@ use condition::PayloadCondition;
 use lexer::Token;
 use operator::BooleanOperator;
 use relation::Relation;
+use rusqlite::ToSql;
 use smallvec::SmallVec;
 pub use statement::StatementCreator;
 use strum::IntoDiscriminant;
@@ -49,7 +50,11 @@ impl BuildSQL for TagQuery {
             "SELECT 1 FROM {} t2 WHERE t2.fileid = ? AND t2.tagid = ?",
             self.payload.discriminant().tablename()
         );
-        inserter.insert_two(&sql, &self.file, &self.tag);
+        inserter.insert_two(
+            &sql,
+            self.file.to_sql().expect("SQL Conversion failed"),
+            self.tag.to_sql().expect("SQL Conversion failed"),
+        );
         if matches!(self.payload, Payload::None(_)) {
             return;
         }
@@ -100,7 +105,7 @@ impl BuildSQL for TagConditionQuery {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
         inserter.insert_one(
             " EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?",
-            &self.tag,
+            self.tag.to_sql().expect("SQL Conversion failed"),
         );
         if self.conditions.is_empty() {
             inserter.insert_char(')');
@@ -160,7 +165,8 @@ impl BuildSQL for Query {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
         inserter.insert_text("SELECT DISTINCT id");
         if let Some(id) = self.sort.as_ref() {
-            inserter.insert_one(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload", id);
+            inserter.insert_one(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload",
+            id.to_sql().expect("SQL Conversion failed"));
         }
         inserter.insert_text(" FROM file t1");
         if !self.tags.is_empty() {

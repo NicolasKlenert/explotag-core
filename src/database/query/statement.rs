@@ -1,4 +1,7 @@
-use rusqlite::{types::ToSqlOutput, Connection, Rows, Statement, ToSql};
+use rusqlite::{
+    types::{ToSqlOutput, Value, ValueRef},
+    Connection, Rows, Statement, ToSql,
+};
 
 #[derive(Debug, Default)]
 pub struct StatementCreator<'a> {
@@ -11,11 +14,20 @@ impl<'a> StatementCreator<'a> {
     pub fn new() -> Self {
         Self::default()
     }
-    fn insert_param<P: ToSql>(&mut self, param: &'a P) {
+    fn insert_raw<P: ToSql>(&mut self, param: &'a P) {
         match param.to_sql() {
             Ok(val) => self.params.push(val),
             Err(err) => self.error = Some(err),
         }
+    }
+    fn insert_value(&mut self, value: Value) {
+        self.params.push(ToSqlOutput::Owned(value))
+    }
+    fn insert_value_ref(&mut self, value: ValueRef<'a>) {
+        self.params.push(ToSqlOutput::Borrowed(value));
+    }
+    fn insert_param(&mut self, param: ToSqlOutput<'a>) {
+        self.params.push(param);
     }
     //We might want to add an option with a lending iterator.
     // pub fn insert<I>(&mut self, sql: &str, params: I)
@@ -28,18 +40,19 @@ impl<'a> StatementCreator<'a> {
     //     }
     // }
     pub fn insert_char(&mut self, ch: char) {
+        //TODO: check if no ? was set
         self.sql.push(ch);
     }
     pub fn insert_text(&mut self, sql: &str) {
         // TODO: check if sql has no param
         self.sql.push_str(sql);
     }
-    pub fn insert_one<P: ToSql>(&mut self, sql: &str, param: &'a P) {
+    pub fn insert_one(&mut self, sql: &str, param: ToSqlOutput<'a>) {
         // TODO: check if sql has exactly one param
         self.sql.push_str(sql);
         self.insert_param(param);
     }
-    pub fn insert_two<S: ToSql, T: ToSql>(&mut self, sql: &str, param1: &'a S, param2: &'a T) {
+    pub fn insert_two(&mut self, sql: &str, param1: ToSqlOutput<'a>, param2: ToSqlOutput<'a>) {
         // TODO: check if sql has exactly two params
         self.sql.push_str(sql);
         self.insert_param(param1);

@@ -3,7 +3,10 @@ use crate::database::{query::builder::QueryBuilderError, SqlColumnAffinity, SqlC
 use super::{optionparse::OptionParseExt, FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
 use bytemuck::{AnyBitPattern, NoUninit};
 use enumset::EnumSetType;
-use rusqlite::types::Type as SqlType;
+use rusqlite::{
+    types::{ToSqlOutput, Type as SqlType, Value},
+    ToSql,
+};
 use std::{fmt::Display, num::NonZeroU8, str::FromStr};
 
 /**
@@ -168,8 +171,20 @@ impl ToSqlInsertionParam for Date {
     const TABLE: &'static str = "datetag";
     type Datapoint = DateData;
 
-    fn param(&self, datapoint: Self::Datapoint) -> rusqlite::types::ToSqlOutput {
-        todo!()
+    fn param(&self, datapoint: Self::Datapoint) -> ToSqlOutput {
+        // Implementation would be nicer if ToSql trait were impemented on Option<T>
+        match datapoint {
+            // conversions can not fail
+            DateData::Year => self.year.to_sql().unwrap(),
+            DateData::Month => match self.month {
+                Some(month) => ToSqlOutput::Owned(Value::Integer(month.get().into())),
+                None => ToSqlOutput::Owned(Value::Null),
+            },
+            DateData::Day => match self.day {
+                Some(day) => ToSqlOutput::Owned(Value::Integer(day.get().into())),
+                None => ToSqlOutput::Owned(Value::Null),
+            },
+        }
     }
 
     fn parse_default(text: &str) -> Option<(Self, enumset::EnumSet<Self::Datapoint>)> {

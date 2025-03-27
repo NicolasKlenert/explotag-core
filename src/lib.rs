@@ -15,3 +15,6 @@ macro_rules! test_file {
         ))
     };
 }
+
+//TODO: implementations of trait on enums can be done by enum_dispatch crate!
+// https://docs.rs/enum_dispatch/latest/enum_dispatch/
