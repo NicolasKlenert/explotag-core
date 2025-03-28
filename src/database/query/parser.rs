@@ -39,7 +39,7 @@ where
             head: 0,
             boolean_connection: true,
             bracket_count: 0,
-            query: Query::new(),
+            query: Query::default(),
         }
     }
 
@@ -145,7 +145,7 @@ impl<'a> ConditionParser<'a> {
         Self {
             tokens,
             payload_type,
-            tag: TagConditionQuery::new(tag),
+            tag: TagConditionQuery::new(tag, payload_type),
             negation: false,
             boolean_connection: true,
             bracket_count: 0,
@@ -267,7 +267,7 @@ impl<'a> ConditionParser<'a> {
         if self.tokens.len() < 2 {
             return Err(QueryBuilderError::InvalidPayload);
         }
-        let mut relation = match self.tokens[0] {
+        let relation = match self.tokens[0] {
             Token::Equal => Relation::Equal,
             Token::NotEqual => Relation::NotEqual,
             Token::Less => Relation::Less,
@@ -354,6 +354,7 @@ mod tests {
         let result = Parser::parse_tag(&tokens, &manager).expect("tag parsing error");
         let expected = TagConditionQuery {
             tag: 27.into(),
+            payload_type: PayloadType::Score,
             conditions: smallvec![
                 QueryConditionToken::Relation(Relation::Equal),
                 QueryConditionToken::Payload(Payload::Score(Score::with_rating(500.0)))
@@ -369,6 +370,7 @@ mod tests {
         let result = Parser::parse(&manager, input).expect("should not have an error");
         let expected = Query::with_tokens(vec![QueryTagToken::Tag(TagConditionQuery {
             tag: 27.into(),
+            payload_type: PayloadType::Score,
             conditions: smallvec![
                 QueryConditionToken::Relation(Relation::Equal),
                 QueryConditionToken::Payload(Payload::Score(Score::with_rating(500.0)))
@@ -385,6 +387,7 @@ mod tests {
         let expected = Query::with_tokens(vec![
             QueryTagToken::Tag(TagConditionQuery {
                 tag: 27.into(),
+                payload_type: PayloadType::Score,
                 conditions: smallvec![
                     QueryConditionToken::Relation(Relation::Equal),
                     QueryConditionToken::Payload(Payload::Score(Score::with_rating(500.0)))
@@ -393,12 +396,14 @@ mod tests {
             QueryTagToken::And,
             QueryTagToken::Tag(TagConditionQuery {
                 tag: 42.into(),
+                payload_type: PayloadType::None,
                 conditions: smallvec![],
             }),
             QueryTagToken::And,
             QueryTagToken::Not,
             QueryTagToken::Tag(TagConditionQuery {
                 tag: 105.into(),
+                payload_type: PayloadType::None,
                 conditions: smallvec![],
             }),
         ]);
@@ -413,6 +418,7 @@ mod tests {
         let expected = Query::with_tokens(vec![
             QueryTagToken::Tag(TagConditionQuery {
                 tag: 27.into(),
+                payload_type: PayloadType::Score,
                 conditions: smallvec![
                     QueryConditionToken::Relation(Relation::Equal),
                     QueryConditionToken::Payload(Payload::Score(Score::with_rating(500.0)))
@@ -421,12 +427,14 @@ mod tests {
             QueryTagToken::And,
             QueryTagToken::Tag(TagConditionQuery {
                 tag: 42.into(),
+                payload_type: PayloadType::None,
                 conditions: smallvec![],
             }),
             QueryTagToken::And,
             QueryTagToken::Not,
             QueryTagToken::Tag(TagConditionQuery {
                 tag: 105.into(),
+                payload_type: PayloadType::None,
                 conditions: smallvec![],
             }),
         ]);

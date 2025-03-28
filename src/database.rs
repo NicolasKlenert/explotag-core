@@ -15,7 +15,10 @@ use std::{
 };
 
 use file::{FileHash, FileId};
-use query::{relation::Relation, BuildSQL, StatementCreator, TagConditionQuery, TagQuery};
+use query::{
+    builder::QueryBuilderError, relation::Relation, BuildSQL, Query, StatementCreator,
+    TagConditionQuery, TagQuery,
+};
 use strum::IntoDiscriminant;
 use tag::{
     date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, SqlColumn, TagId,
@@ -297,7 +300,12 @@ impl Database {
         stmt.raw_execute().expect("Error in add_tag");
     }
 
-    pub fn query<Q: BuildSQL>(&mut self, query: Q) -> Vec<FileId> {
+    pub fn query(&mut self, query: &str) -> Result<Vec<FileId>, QueryBuilderError> {
+        let query = Query::parse(self, query)?;
+        Ok(self.query_raw(query))
+    }
+
+    pub fn query_raw<Q: BuildSQL>(&mut self, query: Q) -> Vec<FileId> {
         let mut creator = StatementCreator::new();
         query.build_sql(&mut creator);
         let mut stmt = creator
@@ -459,6 +467,7 @@ mod tests {
     use crate::{database::tag::none::NoPayload, test_file};
 
     use super::{
+        query::Query,
         tag::{date::Date, score::Score},
         *,
     };
@@ -472,84 +481,6 @@ mod tests {
         assert_eq!(db.get_tag("Tag1"), Some((tagid1, PayloadType::None)));
         assert_eq!(db.get_tag("Tag2"), Some((tagid2, PayloadType::Score)));
         assert_eq!(db.get_tag("NoTagName"), None);
-    }
-
-    #[test]
-    fn database_query() {
-        let db = Database::dummy().expect("Error while creating DB");
-
-        let fileid_1 = db.insert_fileid(FileHash::from_raw(0u128));
-        let fileid_2 = db.insert_fileid(FileHash::from_raw(1u128));
-
-        let tag_none_1 = db.create_tag("Tag1", PayloadType::None);
-        let tag_date_1 = db.create_tag("date1", PayloadType::Date);
-        let tag_score_1 = db.create_tag("score1", PayloadType::Score);
-
-        db.add_tag(fileid_1, tag_none_1, Payload::None(NoPayload::new()));
-        db.add_tag(
-            fileid_1,
-            tag_date_1,
-            Payload::Date(Date::new(2024, 1, 1).unwrap()),
-        );
-        db.add_tag(
-            fileid_2,
-            tag_date_1,
-            Payload::Date(Date::new(2024, 1, 1).unwrap()),
-        );
-        db.add_tag(
-            fileid_1,
-            tag_score_1,
-            Payload::Score(Score::with_rating(1000.0)),
-        );
-        db.add_tag(
-            fileid_2,
-            tag_score_1,
-            Payload::Score(Score::with_rating(1300.0)),
-        );
-
-        // we try out the query by hand for now
-        // SELECT DISTINCT t1.file_id
-        // FROM your_table t1
-        // WHERE
-        // -- Condition Group 1: (tag_id_1, payload_1) OR (tag_id_2, payload_2)
-        // (EXISTS (SELECT 1 FROM your_table t2 WHERE t2.file_id = t1.file_id AND t2.tag_id = tag_id_1 AND t2.payload = payload_1)
-        // OR EXISTS (SELECT 1 FROM your_table t2 WHERE t2.file_id = t1.file_id AND t2.tag_id = tag_id_2 AND t2.payload = payload_2))
-
-        // AND
-
-        // -- Condition Group 2: (tag_id_3, payload_3) AND (tag_id_4, payload_4)
-        // EXISTS (SELECT 1 FROM your_table t3 WHERE t3.file_id = t1.file_id AND t3.tag_id = tag_id_3 AND t3.payload = payload_3)
-        // AND EXISTS (SELECT 1 FROM your_table t4 WHERE t4.file_id = t1.file_id AND t4.tag_id = tag_id_4 AND t4.payload = payload_4)
-
-        // OR
-
-        // -- Condition Group 3: (tag_id_5, payload_5)
-        // EXISTS (SELECT 1 FROM your_table t5 WHERE t5.file_id = t1.file_id AND t5.tag_id = tag_id_5 AND t5.payload = payload_5);
-
-        let sql = "SELECT DISTINCT id FROM file t1 WHERE EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?1 AND t2.payload = ?2) AND EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?3 and t2.payload = ?4)";
-        let params = (
-            tag_score_1,
-            Payload::Score(Score::with_rating(1300.0)),
-            tag_date_1,
-            Payload::Date(Date::new(2024, 1, 1).unwrap()),
-        );
-
-        // TODO: ask query -> if only existence, we finish after t5.tag_id = tag_id_5. Otherwise add "AND t5.payload XXX payload_5 XXX payload6"
-
-        let fileids: Vec<FileId> = db
-            .conn
-            .prepare(sql)
-            .unwrap()
-            .query(params)
-            .unwrap()
-            .mapped(|row| row.get("fileid"))
-            .flat_map(|r| r.ok().map(|id: i64| id.into()))
-            .collect();
-
-        assert_eq!(fileids, vec![fileid_2]);
-        //TODO: check if fileids are correct
-
-        // assert_eq!(db.query(vec![tagid]), vec![fileid]);
     }
 
     #[test]
@@ -576,7 +507,6 @@ mod tests {
         }
 
         let res = db.add_file(&file_path);
-        println!("{:?}", res);
         assert!(res.is_ok());
 
         db.close().expect("Could not close database");
@@ -585,12 +515,21 @@ mod tests {
 
     #[test]
     fn database_load_and_check_csv() {
-        //TODO: check if this test works -> we need to implement payload.build_sql()
         let db = Database::dummy().unwrap();
         db.load_csv(test_file!("db.csv"))
             .expect("loading db.csv should work");
         assert!(db
             .contains_csv(test_file!("db.csv"))
             .expect("Checking CSV should work"));
+    }
+
+    #[test]
+    fn database_simple_query() {
+        let mut db = Database::dummy().unwrap();
+        db.load_csv(test_file!("db.csv"))
+            .expect("loading db.csv should work");
+        let input = "nonetag1 nonetag2";
+        let result = db.query(input).expect("No query error");
+        assert_eq!(result.len(), 1);
     }
 }

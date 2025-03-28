@@ -1,11 +1,14 @@
 use super::{
     file::FileId,
     tag::{Payload, PayloadType, TagId},
+    Database,
 };
+use builder::QueryBuilderError;
 // use builder::QueryBuilder;
 use condition::PayloadCondition;
 use lexer::Token;
 use operator::BooleanOperator;
+use parser::Parser;
 use relation::Relation;
 use rusqlite::ToSql;
 use smallvec::SmallVec;
@@ -85,13 +88,15 @@ impl BuildSQL for QueryConditionToken {
 #[derive(Debug, PartialEq, Eq)]
 pub struct TagConditionQuery {
     tag: TagId,
+    payload_type: PayloadType,
     conditions: SmallVec<[QueryConditionToken; 3]>,
 }
 
 impl TagConditionQuery {
-    pub fn new(id: TagId) -> Self {
+    pub fn new(id: TagId, payload_type: PayloadType) -> Self {
         TagConditionQuery {
             tag: id,
+            payload_type,
             conditions: SmallVec::new(),
         }
     }
@@ -103,10 +108,11 @@ impl TagConditionQuery {
 
 impl BuildSQL for TagConditionQuery {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
-        inserter.insert_one(
-            " EXISTS (SELECT 1 FROM filetag t2 WHERE t2.fileid = t1.id AND t2.tagid = ?",
-            self.tag.to_sql().expect("SQL Conversion failed"),
+        let sql = format!(
+            " EXISTS (SELECT 1 FROM {} t2 WHERE t2.fileid = t1.id AND t2.tagid = ?",
+            self.payload_type.tablename()
         );
+        inserter.insert_one(&sql, self.tag.to_sql().expect("SQL Conversion failed"));
         if self.conditions.is_empty() {
             inserter.insert_char(')');
         } else {
@@ -129,7 +135,7 @@ pub enum QueryTagToken {
     RightParenthesis,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Default)]
 pub struct Query {
     tags: Vec<QueryTagToken>,
     sort: Option<TagId>,
@@ -137,12 +143,8 @@ pub struct Query {
 }
 
 impl Query {
-    pub fn new() -> Self {
-        Self {
-            tags: Vec::new(),
-            sort: None,
-            sort_descending: false,
-        }
+    pub fn parse(db: &Database, query: &str) -> Result<Self, QueryBuilderError> {
+        Parser::parse(db, query)
     }
 
     pub fn with_tokens<T>(iter: T) -> Self
@@ -163,14 +165,14 @@ impl Query {
 
 impl BuildSQL for Query {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
-        inserter.insert_text("SELECT DISTINCT id");
+        inserter.insert_text("SELECT DISTINCT id AS fileid");
         if let Some(id) = self.sort.as_ref() {
             inserter.insert_one(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload",
             id.to_sql().expect("SQL Conversion failed"));
         }
         inserter.insert_text(" FROM file t1");
         if !self.tags.is_empty() {
-            inserter.insert_text(" WHERE EXISTS ");
+            inserter.insert_text(" WHERE");
             for element in &self.tags {
                 element.build_sql(inserter);
             }
@@ -189,11 +191,11 @@ impl BuildSQL for QueryTagToken {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
         match self {
             QueryTagToken::Tag(tag_query) => tag_query.build_sql(inserter),
-            QueryTagToken::And => todo!(),
-            QueryTagToken::Or => todo!(),
-            QueryTagToken::Not => todo!(),
-            QueryTagToken::LeftParenthesis => todo!(),
-            QueryTagToken::RightParenthesis => todo!(),
+            QueryTagToken::And => inserter.insert_text(" AND"),
+            QueryTagToken::Or => inserter.insert_text(" OR"),
+            QueryTagToken::Not => inserter.insert_text(" NOT"),
+            QueryTagToken::LeftParenthesis => inserter.insert_char('('),
+            QueryTagToken::RightParenthesis => inserter.insert_char(')'),
         }
     }
 }
