@@ -140,7 +140,7 @@ where
 //     }
 // }
 
-#[derive(Debug, EnumDiscriminants, PartialEq, Eq)]
+#[derive(Debug, EnumDiscriminants, PartialEq, Eq, Clone)]
 #[strum_discriminants(name(PayloadType))]
 pub enum Payload {
     None(NoPayload),

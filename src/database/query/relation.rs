@@ -9,6 +9,8 @@ pub enum Relation {
     GreaterOrEqual,
     LessOrEqual,
     Greater,
+    Is,
+    IsNot,
 }
 
 impl Relation {
@@ -23,6 +25,8 @@ impl Relation {
             Relation::GreaterOrEqual => Relation::Less,
             Relation::LessOrEqual => Relation::Greater,
             Relation::Greater => Relation::LessOrEqual,
+            Relation::Is => Relation::IsNot,
+            Relation::IsNot => Relation::Is,
         }
     }
 
@@ -44,6 +48,8 @@ impl BuildSQL for Relation {
             Relation::GreaterOrEqual => ">=",
             Relation::LessOrEqual => "<=",
             Relation::Greater => ">",
+            Relation::Is => "IS",
+            Relation::IsNot => "IS NOT",
         });
     }
 }

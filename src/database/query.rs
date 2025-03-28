@@ -38,7 +38,7 @@ impl TagQuery {
         Self {
             file,
             tag,
-            relation: Relation::Equal,
+            relation: Relation::Is,
             payload,
         }
     }

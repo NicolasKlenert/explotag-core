@@ -271,7 +271,7 @@ impl Database {
         tag: TagId,
         iter: impl ExactSizeIterator<Item = impl ToSql>,
     ) {
-        let vars = Self::repeat_vars(iter.len());
+        let vars = Self::repeat_vars(iter.len() + 2);
         let sql = format!("INSERT INTO {} VALUES ({})", tablename, vars);
         let mut stmt = self.conn.prepare(&sql).unwrap();
 
@@ -411,6 +411,7 @@ impl Database {
             sql.push_str(column.name());
             sql.push_str("          ");
             sql.push_str(column.info().to_sql());
+            sql.push_str(",");
         }
         sql.push_str(
             "FOREIGN KEY (fileid) REFERENCES file (id),
