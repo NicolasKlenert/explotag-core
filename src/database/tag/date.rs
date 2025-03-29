@@ -176,14 +176,8 @@ impl ToSqlInsertionParam for Date {
         match datapoint {
             // conversions can not fail
             DateData::Year => self.year.to_sql().unwrap(),
-            DateData::Month => match self.month {
-                Some(month) => ToSqlOutput::Owned(Value::Integer(month.get().into())),
-                None => ToSqlOutput::Owned(Value::Null),
-            },
-            DateData::Day => match self.day {
-                Some(day) => ToSqlOutput::Owned(Value::Integer(day.get().into())),
-                None => ToSqlOutput::Owned(Value::Null),
-            },
+            DateData::Month => self.month.to_sql().unwrap(),
+            DateData::Day => self.day.to_sql().unwrap(),
         }
     }
 
