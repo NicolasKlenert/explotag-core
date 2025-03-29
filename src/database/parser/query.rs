@@ -1,5 +1,9 @@
 use crate::database::{
-    query::{relation::Relation, Query, QueryConditionToken, QueryTagToken, TagConditionQuery},
+    query::{
+        condition::{QueryConditionToken, TagConditionQuery},
+        relation::Relation,
+        Query, QueryTagToken,
+    },
     tag::{manager::TagManager, Payload, PayloadType, TagId},
 };
 
