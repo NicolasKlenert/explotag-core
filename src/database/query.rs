@@ -1,17 +1,14 @@
 use super::{
     parser::{query::QueryParser, ParseError},
-    tag::{Payload, PayloadType, TagId},
+    tag::TagId,
     BuildSQL, Database,
 };
 use condition::TagConditionQuery;
-use relation::Relation;
 use rusqlite::ToSql;
-use smallvec::SmallVec;
 pub use statement::StatementCreator;
 
 pub mod condition;
 pub mod insert;
-mod operator;
 pub mod relation;
 mod statement;
 pub mod tag;

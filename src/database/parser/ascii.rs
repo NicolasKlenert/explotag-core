@@ -1,6 +1,7 @@
 pub mod reader;
 pub mod seeker;
 
+#[allow(dead_code)]
 #[repr(u8)]
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Ascii {
@@ -160,50 +161,34 @@ impl Ascii {
     }
 
     pub fn is_whitespace(&self) -> bool {
-        match self {
+        matches!(
+            self,
             Ascii::CharacterTabulation
-            | Ascii::LineFeed
-            | Ascii::LineTabulation
-            | Ascii::FormFeed
-            | Ascii::CarriageReturn
-            | Ascii::Space => true,
-            _ => false,
-        }
+                | Ascii::LineFeed
+                | Ascii::LineTabulation
+                | Ascii::FormFeed
+                | Ascii::CarriageReturn
+                | Ascii::Space
+        )
     }
 
     pub fn is_numeric(&self) -> bool {
-        match self {
+        matches!(
+            self,
             Ascii::Digit0
-            | Ascii::Digit1
-            | Ascii::Digit2
-            | Ascii::Digit3
-            | Ascii::Digit4
-            | Ascii::Digit5
-            | Ascii::Digit6
-            | Ascii::Digit7
-            | Ascii::Digit8
-            | Ascii::Digit9
-            | Ascii::Colon
-            | Ascii::HyphenMinus
-            | Ascii::FullStop
-            | Ascii::LowLine => true,
-            _ => false,
-        }
-    }
-
-    pub fn is_digit(&self) -> bool {
-        match self {
-            Ascii::Digit0
-            | Ascii::Digit1
-            | Ascii::Digit2
-            | Ascii::Digit3
-            | Ascii::Digit4
-            | Ascii::Digit5
-            | Ascii::Digit6
-            | Ascii::Digit7
-            | Ascii::Digit8
-            | Ascii::Digit9 => true,
-            _ => false,
-        }
+                | Ascii::Digit1
+                | Ascii::Digit2
+                | Ascii::Digit3
+                | Ascii::Digit4
+                | Ascii::Digit5
+                | Ascii::Digit6
+                | Ascii::Digit7
+                | Ascii::Digit8
+                | Ascii::Digit9
+                | Ascii::Colon
+                | Ascii::HyphenMinus
+                | Ascii::FullStop
+                | Ascii::LowLine
+        )
     }
 }
