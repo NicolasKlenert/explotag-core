@@ -202,6 +202,30 @@ impl Database {
         Ok(fileid)
     }
 
+    /**
+     * Instead of moving the file to a specific directory (like add_file), we only watch it. This makes more sense in the beginning...
+     * I still have to think about what mode I want or how to interact between them...
+     */
+    pub fn watch_file(&self, path: &Path) -> std::io::Result<FileId> {
+        let filehash = FileHash::from_path(path)?;
+        if let Some(fileid) = self.get_fileid(filehash) {
+            // database already has some file with the filehash, check if we have the same file
+            if !file::same_content(path, &self.path_from_id(fileid))? {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "Filehash exists for a different file!",
+                ))
+            } else {
+                Ok(fileid)
+            }
+        } else {
+            // move/copy the file if possible
+            let fileid = self.insert_fileid(filehash);
+            self.insert_path(fileid, path.to_string_lossy());
+            Ok(fileid)
+        }
+    }
+
     /** Add a file to the database. Settings decide if we only move, move and softlink or copy the file.
      * For now: only move. If the file already exists, the hash is the same and we check if both files are the same.
      *
@@ -356,7 +380,7 @@ impl Database {
         let mut creator = StatementCreator::new();
         query.build_sql(&mut creator);
         let mut stmt = creator
-            .stmt(&mut self.conn)
+            .stmt(&self.conn)
             .expect("Query does not produce a valid SQL String");
         let mut rows = creator
             .rows(&mut stmt)
@@ -370,13 +394,13 @@ impl Database {
 
     pub fn insert(&mut self, dir: &str, insert: &str) -> Result<(), ParseError> {
         let insert = InsertionParser::parse(self, insert)?;
+        // TODO: this might be a problem, as paths can change over time, the path might not map correctly to the filehash...
         let fileids = self.get_fileids_from_path(dir);
         for fileid in fileids {
             for data in &insert {
                 self.add_tag(fileid, data.tag, &data.payload);
             }
         }
-        // TODO: use add_tag!
         Ok(())
     }
 
@@ -418,11 +442,11 @@ impl Database {
     }
 
     /** Upsert fileid given unique path */
-    fn insert_path(&self, id: FileId, path: &str) {
+    fn insert_path<P: AsRef<str>>(&self, id: FileId, path: P) {
         self.conn
             .prepare("INSERT INTO filepath (fileid, path) VALUES (?1,?2) ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid")
             .unwrap()
-            .insert((id, path))
+            .insert((id, path.as_ref()))
             .expect("Error in insert_path");
     }
 
@@ -492,7 +516,7 @@ impl Database {
             sql.push_str(column.name());
             sql.push_str("          ");
             sql.push_str(column.info().to_sql());
-            sql.push_str(",");
+            sql.push(',');
         }
         sql.push_str(
             "FOREIGN KEY (fileid) REFERENCES file (id),
@@ -537,13 +561,9 @@ impl TagManager for Database {
 
 #[cfg(test)]
 mod tests {
-    use crate::{database::tag::none::NoPayload, test_file};
+    use crate::test_file;
 
-    use super::{
-        query::Query,
-        tag::{date::Date, score::Score},
-        *,
-    };
+    use super::*;
     use std::{fs::File, io::Write};
 
     #[test]
