@@ -111,13 +111,15 @@ impl Database {
     /**
      * Load data from csv file to the database. This is most useful for intergration tests
      */
-    pub fn load_csv(&self, path: &Path) -> Result<(), Box<dyn Error>> {
+    pub fn load_csv(&self, path: &Path) -> Result<Vec<FileId>, Box<dyn Error>> {
+        // save all fileids created
+        let mut created = Vec::new();
         // read file and assume filename, tagname and payload
         let lines = std::io::BufReader::new(File::open(path)?).lines();
         for line in lines.map_while(Result::ok) {
             let mut split = line.split(" ");
             let Some(filename) = split.next() else {
-                return Ok(());
+                return Ok(created);
             };
             let Some(tagname) = split.next() else {
                 return Err("Line ends abruptly".into());
@@ -131,9 +133,11 @@ impl Database {
 
             // check if filename exists, if not create
             let filehash = FileHash::from_str(filename);
-            let fileid = self
-                .get_fileid(filehash)
-                .unwrap_or_else(|| self.insert_fileid(filehash));
+            let fileid = self.get_fileid(filehash).unwrap_or_else(|| {
+                let id = self.insert_fileid(filehash);
+                created.push(id);
+                id
+            });
             // check if tag exists, if not create
             let (tagid, payload_type) = self.get_tag(tagname).unwrap_or_else(|| {
                 (
@@ -148,7 +152,7 @@ impl Database {
             // add tag
             self.add_tag(fileid, tagid, &payload);
         }
-        Ok(())
+        Ok(created)
     }
 
     pub fn contains_csv(&self, path: &Path) -> Result<bool, Box<dyn Error>> {
@@ -393,14 +397,14 @@ impl Database {
     }
 
     fn get_fileids_from_path(&self, path: &str) -> Vec<FileId> {
-        //TODO: return Vec of FileId
-        // self.conn
-        //     .prepare("SELECT fileid FROM filepath WHERE path=?1")
-        //     .unwrap()
-        //     .query_row((path,), |row| row.get("id"))
-        //     .optional()
-        //     .expect("Error in get_fileid_from_path")
-        todo!()
+        self.conn
+            .prepare("SELECT fileid FROM filepath WHERE path GLOB ?")
+            .unwrap()
+            .query_map((format!("{}*", path),), |row| row.get("fileid"))
+            .unwrap()
+            // .inspect(|val| println!("{:?}", val))
+            .map_while(Result::ok)
+            .collect()
     }
 
     /** Create a new file entry. */
@@ -595,10 +599,44 @@ mod tests {
     #[test]
     fn database_simple_query() {
         let mut db = Database::dummy().unwrap();
-        db.load_csv(test_file!("db.csv"))
+        let created = db
+            .load_csv(test_file!("db.csv"))
             .expect("loading db.csv should work");
         let input = "nonetag1 nonetag2";
         let result = db.query(input).expect("No query error");
         assert_eq!(result.len(), 1);
+        assert!(created.contains(&result[0]));
+    }
+
+    #[test]
+    fn database_file_paths() {
+        let db = Database::dummy().unwrap();
+        let created = db
+            .load_csv(test_file!("db.csv"))
+            .expect("loading db.csv should work");
+        // we have 5 paths
+        let paths = [
+            "tmp/test1.jpg",
+            "tmp/test2.jpg",
+            "tmp/tmp2/test3.jpg",
+            "tnt/tmp2/test4.jpg",
+            "Tmp/test5.jpg",
+        ];
+        for (index, &file) in created.iter().enumerate() {
+            db.insert_path(file, paths[index]);
+        }
+        let dir = "tmp";
+        let expected = created
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &file)| {
+                if paths[index].starts_with(dir) {
+                    Some(file)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(db.get_fileids_from_path(dir), expected);
     }
 }
