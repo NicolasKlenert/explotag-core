@@ -13,9 +13,8 @@ use score::Score;
 use strum::EnumDiscriminants;
 use time::Time;
 
-use super::query::builder::QueryBuilderError;
-use super::query::StatementCreator;
 use super::SqlColumnInformation;
+use super::{parser::ParseError, query::StatementCreator};
 
 pub mod date;
 pub mod daterange;
@@ -154,7 +153,7 @@ impl PayloadType {
     /**
      * Try to parse a string to the specified Payload.
      */
-    pub fn parse(&self, text: &str) -> Result<Payload, QueryBuilderError> {
+    pub fn parse(&self, text: &str) -> Result<Payload, ParseError> {
         match self {
             PayloadType::None => Ok(Payload::None(NoPayload::new())),
             PayloadType::Score => Ok(Payload::Score(Score::from_str(text)?)),

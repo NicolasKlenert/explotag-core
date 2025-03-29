@@ -1,72 +1,19 @@
 use super::{
-    file::FileId,
+    parser::{query::QueryParser, ParseError},
     tag::{Payload, PayloadType, TagId},
-    Database,
+    BuildSQL, Database,
 };
-use builder::QueryBuilderError;
-// use builder::QueryBuilder;
-use condition::PayloadCondition;
-use lexer::Token;
-use operator::BooleanOperator;
-use parser::Parser;
 use relation::Relation;
 use rusqlite::ToSql;
 use smallvec::SmallVec;
 pub use statement::StatementCreator;
-use strum::IntoDiscriminant;
 
-pub mod ascii;
-pub mod builder;
 pub mod condition;
-pub mod lexer;
+pub mod insert;
 mod operator;
-mod parser;
 pub mod relation;
 mod statement;
-
-pub trait BuildSQL {
-    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>);
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct TagQuery {
-    file: FileId,
-    tag: TagId,
-    relation: Relation,
-    payload: Payload,
-}
-
-impl TagQuery {
-    pub fn equal(file: FileId, tag: TagId, payload: Payload) -> Self {
-        Self {
-            file,
-            tag,
-            relation: Relation::Is,
-            payload,
-        }
-    }
-}
-
-impl BuildSQL for TagQuery {
-    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
-        let sql = format!(
-            "SELECT 1 FROM {} t2 WHERE t2.fileid = ? AND t2.tagid = ?",
-            self.payload.discriminant().tablename()
-        );
-        inserter.insert_two(
-            &sql,
-            self.file.to_sql().expect("SQL Conversion failed"),
-            self.tag.to_sql().expect("SQL Conversion failed"),
-        );
-        if matches!(self.payload, Payload::None(_)) {
-            return;
-        }
-        inserter.insert_text(" AND ");
-        self.payload.discriminant().build_sql_columns(inserter);
-        self.relation.build_sql(inserter);
-        self.payload.build_sql(inserter);
-    }
-}
+pub mod tag;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum QueryConditionToken {
@@ -87,9 +34,9 @@ impl BuildSQL for QueryConditionToken {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TagConditionQuery {
-    tag: TagId,
-    payload_type: PayloadType,
-    conditions: SmallVec<[QueryConditionToken; 3]>,
+    pub(crate) tag: TagId,
+    pub(crate) payload_type: PayloadType,
+    pub(crate) conditions: SmallVec<[QueryConditionToken; 3]>,
 }
 
 impl TagConditionQuery {
@@ -143,8 +90,8 @@ pub struct Query {
 }
 
 impl Query {
-    pub fn parse(db: &Database, query: &str) -> Result<Self, QueryBuilderError> {
-        Parser::parse(db, query)
+    pub fn parse(db: &Database, query: &str) -> Result<Self, ParseError> {
+        QueryParser::parse(db, query)
     }
 
     pub fn with_tokens<T>(iter: T) -> Self

@@ -1,5 +1,4 @@
-use super::{builder::QueryBuilderError, statement::StatementCreator, BuildSQL};
-use crate::database::tag::{Payload, PayloadType, TagId};
+use super::{statement::StatementCreator, BuildSQL};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Relation {

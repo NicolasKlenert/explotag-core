@@ -1,12 +1,9 @@
-use crate::database::{query::builder::QueryBuilderError, SqlColumnAffinity, SqlColumnInformation};
+use crate::database::{SqlColumnAffinity, SqlColumnInformation};
 
 use super::{optionparse::OptionParseExt, FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
 use bytemuck::{AnyBitPattern, NoUninit};
 use enumset::EnumSetType;
-use rusqlite::{
-    types::{ToSqlOutput, Type as SqlType, Value},
-    ToSql,
-};
+use rusqlite::{types::ToSqlOutput, ToSql};
 use std::{fmt::Display, num::NonZeroU8, str::FromStr};
 
 /**

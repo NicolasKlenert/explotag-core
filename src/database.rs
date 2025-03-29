@@ -1,4 +1,5 @@
 mod file;
+mod parser;
 mod query;
 mod tag;
 
@@ -7,7 +8,6 @@ mod tag;
 use core::panic;
 use std::{
     error::Error,
-    fmt::format,
     fs::File,
     io::BufRead,
     path::{Path, PathBuf},
@@ -15,10 +15,8 @@ use std::{
 };
 
 use file::{FileHash, FileId};
-use query::{
-    builder::QueryBuilderError, relation::Relation, BuildSQL, Query, StatementCreator,
-    TagConditionQuery, TagQuery,
-};
+use parser::ParseError;
+use query::{tag::TagQuery, Query, StatementCreator};
 use strum::IntoDiscriminant;
 use tag::{
     date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, SqlColumn, TagId,
@@ -26,7 +24,11 @@ use tag::{
 };
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
-use rusqlite::{Connection, OptionalExtension, Statement, ToSql};
+use rusqlite::{Connection, OptionalExtension, ToSql};
+
+pub trait BuildSQL {
+    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>);
+}
 
 /**
  * This is different to SqlType, as null can not be an affinity
@@ -184,6 +186,18 @@ impl Database {
         Ok(true)
     }
 
+    pub fn add_filepath(&self, path: &Path) -> std::io::Result<FileId> {
+        let filehash = FileHash::from_path(path)?;
+        let path_str = path.to_str().unwrap();
+        // insert file if it does not exist yet
+        let fileid = self
+            .get_fileid(filehash)
+            .unwrap_or_else(|| self.insert_fileid(filehash));
+        // insert path if it does not exist yet
+        self.insert_path(fileid, path_str);
+        Ok(fileid)
+    }
+
     /** Add a file to the database. Settings decide if we only move, move and softlink or copy the file.
      * For now: only move. If the file already exists, the hash is the same and we check if both files are the same.
      *
@@ -300,7 +314,7 @@ impl Database {
         stmt.raw_execute().expect("Error in add_tag");
     }
 
-    pub fn query(&mut self, query: &str) -> Result<Vec<FileId>, QueryBuilderError> {
+    pub fn query(&mut self, query: &str) -> Result<Vec<FileId>, ParseError> {
         let query = Query::parse(self, query)?;
         Ok(self.query_raw(query))
     }
@@ -355,6 +369,15 @@ impl Database {
             .expect("Error in get_fileid")
     }
 
+    fn get_fileid_from_path(&self, path: &str) -> Option<FileId> {
+        self.conn
+            .prepare("SELECT fileid FROM filepath WHERE path=?1")
+            .unwrap()
+            .query_row((path,), |row| row.get("id"))
+            .optional()
+            .expect("Error in get_fileid_from_path")
+    }
+
     /** Create a new file entry. */
     fn insert_fileid(&self, filehash: FileHash) -> FileId {
         self.conn
@@ -365,6 +388,18 @@ impl Database {
             .into()
     }
 
+    /** Upsert fileid given unique path */
+    fn insert_path(&self, id: FileId, path: &str) {
+        self.conn
+            .prepare("INSERT INTO filepath (fileid, path) VALUES (?1,?2) ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid")
+            .unwrap()
+            .insert((id, path))
+            .expect("Error in insert_path");
+    }
+
+    /**
+     * Path defined by hash, not saved externally!
+     */
     fn path_from_id(&self, fileid: FileId) -> PathBuf {
         //PERF: we might want to encode with constant size and not allocate a string every time
         self.folder.join(fileid.display())
@@ -393,6 +428,15 @@ impl Database {
                 tagid       INTEGER NOT NULL,
                 name        TEXT,
                 FOREIGN KEY (tagid) REFERENCES tag (id)
+            )",
+            (),
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS filepath (
+                fileid      INTEGER NOT NULL,
+                path        TEXT UNIQUE,
+                FOREIGN KEY (fileid) REFERENCES file (id)
             )",
             (),
         )?;

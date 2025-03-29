@@ -1,6 +1,4 @@
-use super::{
-    builder::QueryBuilderError, relation::Relation, statement::StatementCreator, BuildSQL,
-};
+use super::{relation::Relation, statement::StatementCreator, BuildSQL};
 use crate::database::tag::{Payload, PayloadType, TagId};
 
 #[derive(Debug, PartialEq, Eq)]

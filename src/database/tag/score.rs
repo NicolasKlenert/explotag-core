@@ -1,4 +1,4 @@
-use crate::database::query::builder::QueryBuilderError;
+use crate::database::parser::ParseError;
 
 use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
@@ -49,12 +49,11 @@ impl Score {
 }
 
 impl FromStr for Score {
-    type Err = QueryBuilderError;
+    type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(Self::with_rating(
-            s.parse::<f64>()
-                .map_err(|_| QueryBuilderError::InvalidPayload)?,
+            s.parse::<f64>().map_err(|_| ParseError::InvalidPayload)?,
         ))
     }
 }
