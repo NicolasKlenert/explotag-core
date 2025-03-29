@@ -1,6 +1,7 @@
 use crate::database::tag::{Payload, TagId};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagInsert {
-    tag: TagId,
-    payload: Payload,
+    pub tag: TagId,
+    pub payload: Payload,
 }

@@ -15,7 +15,7 @@ use std::{
 };
 
 use file::{FileHash, FileId};
-use parser::ParseError;
+use parser::{insert::InsertionParser, ParseError};
 use query::{tag::TagQuery, Query, StatementCreator};
 use strum::IntoDiscriminant;
 use tag::{
@@ -146,7 +146,7 @@ impl Database {
                 return Err("Detected Payload Type does not coincide with Tag Type".into());
             }
             // add tag
-            self.add_tag(fileid, tagid, payload);
+            self.add_tag(fileid, tagid, &payload);
         }
         Ok(())
     }
@@ -253,14 +253,21 @@ impl Database {
             .expect("Error in get_tag")
     }
 
-    pub fn add_tag(&self, file: FileId, tag: TagId, payload: Payload) {
+    /**
+     * Adds the given tag. If the tag already exists, payload gets updated!
+     */
+    pub fn add_tag(&self, file: FileId, tag: TagId, payload: &Payload) {
         match payload {
-            Payload::None(empty) => {
-                self.add_tag_with_iterator(NoPayload::TABLE, file, tag, empty.params())
-            }
+            Payload::None(empty) => self.add_tag_with_iterator(
+                NoPayload::TABLE,
+                file,
+                tag,
+                empty.params(),
+                NoPayload::columns(),
+            ),
             Payload::Score(score) => todo!(),
             Payload::Date(date) => {
-                self.add_tag_with_iterator(Date::TABLE, file, tag, date.params())
+                self.add_tag_with_iterator(Date::TABLE, file, tag, date.params(), Date::columns())
             }
             Payload::Time(time) => todo!(),
             Payload::DateTime(date_time) => todo!(),
@@ -277,8 +284,6 @@ impl Database {
         creator
             .exists(&mut stmt)
             .expect("Could not bind params to Query")
-        // create TagQuery und use that to create SQL
-        // self.conn.prepare("SELECT 1 FROM ?1 WHERE fileid = ?2 AND tagid = ?3 AND payload = ?2")
     }
 
     fn add_tag_with_iterator(
@@ -286,14 +291,38 @@ impl Database {
         tablename: &str,
         file: FileId,
         tag: TagId,
-        iter: impl ExactSizeIterator<Item = impl ToSql>,
+        params: impl ExactSizeIterator<Item = impl ToSql>,
+        columns: impl ExactSizeIterator<Item = impl SqlColumn>,
     ) {
-        let vars = Self::repeat_vars(iter.len() + 2);
-        let sql = format!("INSERT INTO {} VALUES ({})", tablename, vars);
+        if params.len() != columns.len() {
+            panic!("Amount of params is not equal to amount of columns!");
+        }
+
+        let vars = Self::repeat_vars(params.len() + 2);
+        //ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid
+        let mut sql = format!(
+            "INSERT INTO {} VALUES ({}) ON CONFLICT(fileid, tagid) DO ",
+            tablename, vars
+        );
+        if columns.len() == 0 {
+            sql.push_str(" NOTHING");
+        } else {
+            sql.push_str(" UPDATE SET");
+            for column in columns {
+                sql.push(' ');
+                sql.push_str(column.name());
+                sql.push_str(" = excluded.");
+                sql.push_str(column.name());
+                sql.push_str(", ");
+            }
+            sql.pop();
+            sql.pop();
+        }
+        sql.push(';');
         let mut stmt = self.conn.prepare(&sql).unwrap();
 
         // Check parameter count
-        if iter.len() + 2 != stmt.parameter_count() {
+        if params.len() + 2 != stmt.parameter_count() {
             // return Err(rusqlite::Error::InvalidParameterCount(
             //     self.params.len(),
             //     stmt.parameter_count(),
@@ -306,7 +335,7 @@ impl Database {
         stmt.raw_bind_parameter(2, tag)
             .expect("Binding Parameter failed");
         let mut cnt = 3;
-        for param in iter {
+        for param in params {
             stmt.raw_bind_parameter(cnt, param)
                 .expect("Binding Parameter failed");
             cnt += 1;
@@ -335,22 +364,16 @@ impl Database {
         result
     }
 
-    /**
-     * Simple Dummy Query for now
-     */
-    pub fn query_dummy(&self, tags: Vec<TagId>) -> Vec<FileId> {
-        // dynamically prepared statement
-        let vars = Self::repeat_vars(tags.len());
-        let sql = format!("SELECT filed FROM filetag WHERE tagid IN ({}) GROUP BY fileid HAVING COUNT(DISTINCT tagid) = {} AND COUNT(*) = {}", vars, tags.len(), tags.len());
-        self.conn
-            .prepare(&sql)
-            .unwrap()
-            .query_map(rusqlite::params_from_iter(tags.iter()), |row| {
-                row.get::<_, FileId>("fileid")
-            })
-            .expect("Error in query")
-            .map(|res| res.unwrap())
-            .collect()
+    pub fn insert(&mut self, dir: &str, insert: &str) -> Result<(), ParseError> {
+        let insert = InsertionParser::parse(self, insert)?;
+        let fileids = self.get_fileids_from_path(dir);
+        for fileid in fileids {
+            for data in &insert {
+                self.add_tag(fileid, data.tag, &data.payload);
+            }
+        }
+        // TODO: use add_tag!
+        Ok(())
     }
 
     fn repeat_vars(count: usize) -> String {
@@ -369,13 +392,15 @@ impl Database {
             .expect("Error in get_fileid")
     }
 
-    fn get_fileid_from_path(&self, path: &str) -> Option<FileId> {
-        self.conn
-            .prepare("SELECT fileid FROM filepath WHERE path=?1")
-            .unwrap()
-            .query_row((path,), |row| row.get("id"))
-            .optional()
-            .expect("Error in get_fileid_from_path")
+    fn get_fileids_from_path(&self, path: &str) -> Vec<FileId> {
+        //TODO: return Vec of FileId
+        // self.conn
+        //     .prepare("SELECT fileid FROM filepath WHERE path=?1")
+        //     .unwrap()
+        //     .query_row((path,), |row| row.get("id"))
+        //     .optional()
+        //     .expect("Error in get_fileid_from_path")
+        todo!()
     }
 
     /** Create a new file entry. */
