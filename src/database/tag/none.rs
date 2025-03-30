@@ -1,3 +1,5 @@
+use crate::database::parser::ParseError;
+
 use super::{FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
 use bytemuck::{AnyBitPattern, NoUninit};
 use enumset::EnumSetType;
@@ -60,10 +62,8 @@ impl ToSqlInsertionParam for NoPayload {
         todo!()
     }
 
-    fn create(
-        iter: super::CreateIterator<'_, Self::Datapoint>,
-    ) -> Result<Self, crate::database::parser::ParseError> {
-        todo!()
+    fn create(_: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {
+        Ok(NoPayload::new())
     }
     // const COLUMNS: [&'static str; 0] = [];
     // const COLUMN_TYPES: [SqlType; 0] = [];

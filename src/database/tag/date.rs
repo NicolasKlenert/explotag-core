@@ -1,10 +1,11 @@
-use crate::database::{SqlColumnAffinity, SqlColumnInformation};
+use crate::database::{parser::ParseError, SqlColumnAffinity, SqlColumnInformation};
 
 use super::{optionparse::OptionParseExt, FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
 use bytemuck::{AnyBitPattern, NoUninit};
 use enumset::EnumSetType;
-use rusqlite::{types::ToSqlOutput, ToSql};
+use rusqlite::{types::FromSql, types::ToSqlOutput, ToSql};
 use std::{fmt::Display, num::NonZeroU8, str::FromStr};
+use time::error::Parse;
 
 /**
  * Date with some specific rules: a 0 for month or day means that the month or date is unknown and should not be searched.
@@ -186,18 +187,12 @@ impl ToSqlInsertionParam for Date {
         todo!()
     }
 
-    fn create(
-        iter: super::CreateIterator<'_, Self::Datapoint>,
-    ) -> Result<Self, crate::database::parser::ParseError> {
-        todo!()
+    fn create(mut iter: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {
+        let year: u16 = iter.next_convert()?;
+        let month: Option<NonZeroU8> = iter.next_convert()?;
+        let day: Option<NonZeroU8> = iter.next_convert()?;
+        Self::new_optional(year, month, day).ok_or(ParseError::InvalidPayload)
     }
-    // const COLUMNS: [&'static str; 3] = ["year", "month", "day"];
-    // const COLUMN_TYPES: [SqlType; 3] = [SqlType::Integer; 3];
-
-    // type ParamTypes = (u16, u8, u8);
-    // fn params(&self) -> Self::ParamTypes {
-    //     (self.year, self.month, self.day)
-    // }
 }
 
 impl Date {}

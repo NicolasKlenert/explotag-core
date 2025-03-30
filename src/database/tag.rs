@@ -218,6 +218,11 @@ where
     pub fn new(iter: ColumnIterator<T>, row: &'r rusqlite::Row) -> Self {
         Self { iter, row }
     }
+
+    pub fn next_convert<S: FromSql>(&mut self) -> Result<S, ParseError> {
+        S::column_result(self.next().ok_or(ParseError::InvalidPayload)?)
+            .map_err(|_| ParseError::InvalidPayload)
+    }
 }
 
 impl<'r, T> Iterator for CreateIterator<'r, T>
