@@ -379,12 +379,12 @@ impl Database {
     /**
      * Return all files queried.
      */
-    pub fn query(&mut self, query: &str) -> Result<Vec<FileId>, ParseError> {
+    pub fn query(&self, query: &str) -> Result<Vec<FileId>, ParseError> {
         let query = Query::parse(self, query)?;
         Ok(self.query_raw(query))
     }
 
-    pub fn query_raw<Q: BuildSQL>(&mut self, query: Q) -> Vec<FileId> {
+    pub fn query_raw<Q: BuildSQL>(&self, query: Q) -> Vec<FileId> {
         let mut creator = StatementCreator::new();
         query.build_sql(&mut creator);
         let mut stmt = creator
@@ -555,7 +555,7 @@ impl Database {
     /**
      * Scan files in the root folder and update database accordingly (this function is not database dependent!)
      */
-    pub fn scan(&mut self) {
+    pub fn scan(&self) {
         // PERF: we might want to use rayon to make it faster
         //     use rayon::prelude::*;
 
@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn database_simple_query() {
-        let mut db = Database::dummy().unwrap();
+        let db = Database::dummy().unwrap();
         let created = db
             .load_csv(test_file!("db.csv"))
             .expect("loading db.csv should work");
