@@ -7,10 +7,11 @@ use enumset::EnumSet;
 use manager::TagManager;
 use none::NoPayload;
 use rusqlite::{
-    types::{FromSql, FromSqlError, ToSqlOutput},
+    types::{FromSql, FromSqlError, ToSqlOutput, ValueRef},
     ToSql,
 };
 use score::Score;
+use serde_json::map::Iter;
 use strum::EnumDiscriminants;
 use time::Time;
 
@@ -202,6 +203,41 @@ impl<'v, V: ToSqlInsertionParam> Iterator for ParamIterator<'v, V> {
 
 impl<V: ToSqlInsertionParam> ExactSizeIterator for ParamIterator<'_, V> {}
 
+pub struct CreateIterator<'r, T>
+where
+    T: enumset::EnumSetType + SqlColumn,
+{
+    iter: ColumnIterator<T>,
+    row: &'r rusqlite::Row<'r>,
+}
+
+impl<'r, T> CreateIterator<'r, T>
+where
+    T: enumset::EnumSetType + SqlColumn,
+{
+    pub fn new(iter: ColumnIterator<T>, row: &'r rusqlite::Row) -> Self {
+        Self { iter, row }
+    }
+}
+
+impl<'r, T> Iterator for CreateIterator<'r, T>
+where
+    T: enumset::EnumSetType + SqlColumn,
+{
+    type Item = ValueRef<'r>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        // unwrap is fine as name of column MUST be correct
+        Some(self.row.get_ref_unwrap(self.iter.next()?.name()))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.iter.size_hint()
+    }
+}
+
+impl<T: enumset::EnumSetType + SqlColumn> ExactSizeIterator for CreateIterator<'_, T> {}
+
 pub trait SqlColumn {
     fn name(&self) -> &'static str;
     fn info(&self) -> SqlColumnInformation;
@@ -226,6 +262,9 @@ where
      */
     fn parse_default(text: &str) -> Option<(Self, EnumSet<Self::Datapoint>)>;
     fn parse_with_mask(text: &str, mask: &EnumSet<Self::Datapoint>) -> Option<Self>;
+
+    // takes an iterator over ValueRef, same order columns();
+    fn create(iter: CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError>;
 
     fn columns() -> ColumnIterator<Self::Datapoint> {
         Self::columns_with_mask(EnumSet::<Self::Datapoint>::all())

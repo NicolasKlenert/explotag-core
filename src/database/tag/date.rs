@@ -185,6 +185,12 @@ impl ToSqlInsertionParam for Date {
     fn parse_with_mask(text: &str, mask: &enumset::EnumSet<Self::Datapoint>) -> Option<Self> {
         todo!()
     }
+
+    fn create(
+        iter: super::CreateIterator<'_, Self::Datapoint>,
+    ) -> Result<Self, crate::database::parser::ParseError> {
+        todo!()
+    }
     // const COLUMNS: [&'static str; 3] = ["year", "month", "day"];
     // const COLUMN_TYPES: [SqlType; 3] = [SqlType::Integer; 3];
 

@@ -59,6 +59,12 @@ impl ToSqlInsertionParam for NoPayload {
     fn parse_with_mask(text: &str, _: &enumset::EnumSet<Self::Datapoint>) -> Option<Self> {
         todo!()
     }
+
+    fn create(
+        iter: super::CreateIterator<'_, Self::Datapoint>,
+    ) -> Result<Self, crate::database::parser::ParseError> {
+        todo!()
+    }
     // const COLUMNS: [&'static str; 0] = [];
     // const COLUMN_TYPES: [SqlType; 0] = [];
     // type ParamTypes = ();
