@@ -80,8 +80,9 @@ impl Database {
         let path = folder.join("explotag.db");
         let conn = Connection::open(path)?;
         // create tables if necessary
-        Database::initialize(&conn)?;
-        Ok(Database { conn })
+        let db = Database { conn };
+        db.initialize()?;
+        Ok(db)
     }
 
     pub fn close(self) -> Result<(), (Self, Box<dyn Error>)> {
@@ -93,8 +94,9 @@ impl Database {
     pub fn dummy() -> Result<Self, Box<dyn Error>> {
         let conn = Connection::open_in_memory()?;
         // create tables if necessary
-        Database::initialize(&conn)?;
-        Ok(Database { conn })
+        let db = Database { conn };
+        db.initialize()?;
+        Ok(db)
     }
 
     /**
@@ -284,21 +286,9 @@ impl Database {
      */
     pub fn add_tag(&self, file: FileId, tag: TagId, payload: &Payload) {
         match payload {
-            Payload::None(empty) => self.add_tag_with_iterator(
-                NoPayload::TABLE,
-                file,
-                tag,
-                NoPayload::columns().param(empty),
-                NoPayload::columns(),
-            ),
+            Payload::None(empty) => self.add_tag_generic(file, tag, empty),
             Payload::Score(score) => todo!(),
-            Payload::Date(date) => self.add_tag_with_iterator(
-                Date::TABLE,
-                file,
-                tag,
-                Date::columns().param(date),
-                Date::columns(),
-            ),
+            Payload::Date(date) => self.add_tag_generic(file, tag, date),
             Payload::Time(time) => todo!(),
             Payload::DateTime(date_time) => todo!(),
         }
@@ -319,29 +309,19 @@ impl Database {
     /**
      * Momentary method. We can probably improve this and for example use the colums.upsert() method
      */
-    fn add_tag_with_iterator(
-        &self,
-        tablename: &str,
-        file: FileId,
-        tag: TagId,
-        params: impl ExactSizeIterator<Item = impl ToSql>,
-        columns: impl ExactSizeIterator<Item = impl SqlColumn>,
-    ) {
-        if params.len() != columns.len() {
-            panic!("Amount of params is not equal to amount of columns!");
-        }
-
-        let vars = Self::repeat_vars(params.len() + 2);
+    fn add_tag_generic<T: ToSqlInsertionParam>(&self, file: FileId, tag: TagId, value: &T) {
+        let vars = Self::repeat_vars(T::columns().len() + 2);
         //ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid
         let mut sql = format!(
             "INSERT INTO {} VALUES ({}) ON CONFLICT(fileid, tagid) DO ",
-            tablename, vars
+            T::TABLE,
+            vars
         );
-        if columns.len() == 0 {
+        if T::columns().len() == 0 {
             sql.push_str(" NOTHING");
         } else {
             sql.push_str(" UPDATE SET");
-            for column in columns {
+            for column in T::columns() {
                 sql.push(' ');
                 sql.push_str(column.name());
                 sql.push_str(" = excluded.");
@@ -355,7 +335,7 @@ impl Database {
         let mut stmt = self.conn.prepare(&sql).unwrap();
 
         // Check parameter count
-        if params.len() + 2 != stmt.parameter_count() {
+        if T::columns().len() + 2 != stmt.parameter_count() {
             // return Err(rusqlite::Error::InvalidParameterCount(
             //     self.params.len(),
             //     stmt.parameter_count(),
@@ -368,7 +348,7 @@ impl Database {
         stmt.raw_bind_parameter(2, tag)
             .expect("Binding Parameter failed");
         let mut cnt = 3;
-        for param in params {
+        for param in T::columns().param(value) {
             stmt.raw_bind_parameter(cnt, param)
                 .expect("Binding Parameter failed");
             cnt += 1;
@@ -419,11 +399,18 @@ impl Database {
         let Ok(filehash) = FileHash::from_path(file) else {
             return None;
         };
-        Some(self.get_tags_via_id(self.get_fileid(filehash)?))
+        Some(self.get_alll_tags(self.get_fileid(filehash)?))
     }
 
-    fn get_tags_via_id(&self, file: FileId) -> Vec<Tag> {
-        // We must go through ALL tables
+    fn get_alll_tags(&self, file: FileId) -> Vec<Tag> {
+        let mut tags = Vec::new();
+        // get all different kind of tags
+        self.get_all_tags_generic::<NoPayload>(file, &mut tags);
+        self.get_all_tags_generic::<Date>(file, &mut tags);
+        tags
+    }
+
+    fn get_all_tags_generic<T: ToSqlInsertionParam>(&self, file: FileId, tags: &mut Vec<Tag>) {
         todo!()
     }
 
@@ -483,8 +470,8 @@ impl Database {
         // self.folder.join(fileid.display())
     }
 
-    fn initialize(conn: &Connection) -> Result<(), Box<dyn Error>> {
-        conn.execute(
+    fn initialize(&self) -> Result<(), Box<dyn Error>> {
+        self.conn.execute(
             "CREATE TABLE IF NOT EXISTS file (
                 id    INTEGER PRIMARY KEY,
                 hash  BLOB
@@ -492,7 +479,7 @@ impl Database {
             (), // empty list of parameters.
         )?;
 
-        conn.execute(
+        self.conn.execute(
             "CREATE TABLE IF NOT EXISTS tag (
                 id          INTEGER PRIMARY KEY,
                 name        TEXT UNIQUE,
@@ -501,7 +488,7 @@ impl Database {
             (),
         )?;
 
-        conn.execute(
+        self.conn.execute(
             "CREATE TABLE IF NOT EXISTS tagalias (
                 tagid       INTEGER NOT NULL,
                 name        TEXT,
@@ -510,7 +497,7 @@ impl Database {
             (),
         )?;
 
-        conn.execute(
+        self.conn.execute(
             "CREATE TABLE IF NOT EXISTS filepath (
                 fileid      INTEGER NOT NULL,
                 path        TEXT UNIQUE,
@@ -520,24 +507,20 @@ impl Database {
         )?;
 
         // Create tables for each data type
-        Self::create_table(conn, NoPayload::TABLE, NoPayload::columns())?;
-        Self::create_table(conn, Date::TABLE, Date::columns())?;
+        self.create_table::<NoPayload>()?;
+        self.create_table::<Date>()?;
 
         Ok(())
     }
 
-    fn create_table(
-        conn: &Connection,
-        table: &str,
-        columns: impl Iterator<Item = impl SqlColumn>,
-    ) -> Result<usize, rusqlite::Error> {
+    fn create_table<T: ToSqlInsertionParam>(&self) -> Result<usize, rusqlite::Error> {
         let mut sql = format!(
             "CREATE TABLE IF NOT EXISTS {} (
             fileid      INTEGER NOT NULL,
             tagid       INTEGER NOT NULL,",
-            table
+            T::TABLE,
         );
-        for column in columns {
+        for column in T::columns() {
             sql.push_str(column.name());
             sql.push_str("          ");
             sql.push_str(column.info().to_sql());
@@ -549,7 +532,7 @@ impl Database {
                     UNIQUE(fileid, tagid)
                     )",
         );
-        conn.execute(&sql, ())
+        self.conn.execute(&sql, ())
     }
 
     /**
@@ -592,7 +575,6 @@ mod tests {
     use crate::test_file;
 
     use super::*;
-    use std::{fs::File, io::Write};
 
     #[test]
     fn database_create_tags() {
