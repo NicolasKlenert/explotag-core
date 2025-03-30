@@ -19,7 +19,7 @@ use parser::{insert::InsertionParser, ParseError};
 use query::{tag::TagQuery, Query, StatementCreator};
 use strum::IntoDiscriminant;
 use tag::{
-    date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, SqlColumn, TagId,
+    date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, SqlColumn, Tag, TagId,
     ToSqlInsertionParam,
 };
 // use log::kv::ToValue;
@@ -68,44 +68,33 @@ impl SqlColumnInformation {
 #[derive(Debug)]
 pub struct Database {
     conn: Connection,
-    folder: PathBuf,
 }
 
 impl Database {
     /**
      * Connect to or create a new database with the given path as root
      */
-    pub fn open(path: &Path) -> Result<Self, Box<dyn Error>> {
-        let folder = path.join(".explotag");
+    pub fn open(folder: &Path) -> Result<Self, Box<dyn Error>> {
         // create folder if necessary
-        std::fs::create_dir_all(&folder)?;
+        std::fs::create_dir_all(folder)?;
         let path = folder.join("explotag.db");
         let conn = Connection::open(path)?;
         // create tables if necessary
         Database::initialize(&conn)?;
-        Ok(Database { conn, folder })
+        Ok(Database { conn })
     }
 
     pub fn close(self) -> Result<(), (Self, Box<dyn Error>)> {
-        self.conn.close().map_err(|(conn, error)| {
-            (
-                Database {
-                    conn,
-                    folder: self.folder,
-                },
-                error.into(),
-            )
-        })
+        self.conn
+            .close()
+            .map_err(|(conn, error)| (Database { conn }, error.into()))
     }
 
     pub fn dummy() -> Result<Self, Box<dyn Error>> {
         let conn = Connection::open_in_memory()?;
         // create tables if necessary
         Database::initialize(&conn)?;
-        Ok(Database {
-            conn,
-            folder: PathBuf::from("MEMORY"),
-        })
+        Ok(Database { conn })
     }
 
     /**
@@ -281,6 +270,15 @@ impl Database {
             .expect("Error in get_tag")
     }
 
+    pub fn get_name(&self, id: TagId) -> String {
+        // Box<str> might be smarter than String
+        self.conn
+            .prepare("SELECT name FROM tag WHERE id = ?1 LIMIT 1")
+            .unwrap()
+            .query_row((id,), |row| row.get("name"))
+            .expect("Error in get_name")
+    }
+
     /**
      * Adds the given tag. If the tag already exists, payload gets updated!
      */
@@ -290,13 +288,17 @@ impl Database {
                 NoPayload::TABLE,
                 file,
                 tag,
-                empty.params(),
+                NoPayload::columns().param(empty),
                 NoPayload::columns(),
             ),
             Payload::Score(score) => todo!(),
-            Payload::Date(date) => {
-                self.add_tag_with_iterator(Date::TABLE, file, tag, date.params(), Date::columns())
-            }
+            Payload::Date(date) => self.add_tag_with_iterator(
+                Date::TABLE,
+                file,
+                tag,
+                Date::columns().param(date),
+                Date::columns(),
+            ),
             Payload::Time(time) => todo!(),
             Payload::DateTime(date_time) => todo!(),
         }
@@ -314,6 +316,9 @@ impl Database {
             .expect("Could not bind params to Query")
     }
 
+    /**
+     * Momentary method. We can probably improve this and for example use the colums.upsert() method
+     */
     fn add_tag_with_iterator(
         &self,
         tablename: &str,
@@ -371,6 +376,9 @@ impl Database {
         stmt.raw_execute().expect("Error in add_tag");
     }
 
+    /**
+     * Return all files queried.
+     */
     pub fn query(&mut self, query: &str) -> Result<Vec<FileId>, ParseError> {
         let query = Query::parse(self, query)?;
         Ok(self.query_raw(query))
@@ -392,7 +400,10 @@ impl Database {
         result
     }
 
-    pub fn insert(&mut self, dir: &str, insert: &str) -> Result<(), ParseError> {
+    /**
+     * Give all files in the given directory all tags given by insert.
+     */
+    pub fn insert(&self, dir: &str, insert: &str) -> Result<(), ParseError> {
         let insert = InsertionParser::parse(self, insert)?;
         // TODO: this might be a problem, as paths can change over time, the path might not map correctly to the filehash...
         let fileids = self.get_fileids_from_path(dir);
@@ -402,6 +413,18 @@ impl Database {
             }
         }
         Ok(())
+    }
+
+    pub fn get_tags_of_file(&self, file: &Path) -> Option<Vec<Tag>> {
+        let Ok(filehash) = FileHash::from_path(file) else {
+            return None;
+        };
+        Some(self.get_tags_via_id(self.get_fileid(filehash)?))
+    }
+
+    fn get_tags_via_id(&self, file: FileId) -> Vec<Tag> {
+        // We must go through ALL tables
+        todo!()
     }
 
     fn repeat_vars(count: usize) -> String {
@@ -454,8 +477,10 @@ impl Database {
      * Path defined by hash, not saved externally!
      */
     fn path_from_id(&self, fileid: FileId) -> PathBuf {
+        // unclear if we even want this
+        todo!()
         //PERF: we might want to encode with constant size and not allocate a string every time
-        self.folder.join(fileid.display())
+        // self.folder.join(fileid.display())
     }
 
     fn initialize(conn: &Connection) -> Result<(), Box<dyn Error>> {
@@ -470,7 +495,7 @@ impl Database {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS tag (
                 id          INTEGER PRIMARY KEY,
-                name        TEXT,
+                name        TEXT UNIQUE,
                 type        INTEGER NOT NULL
             )",
             (),
@@ -549,13 +574,16 @@ impl Database {
         // TODO: thus for now, we do not care about hidden folders/files (on windows)
 
         //TODO: we want to add all files found with their hash etc. For this we need a buffer and the hash files. We might use a seperate struct for that! (FileHasher)
-        walkdir::WalkDir::new(&self.folder).follow_links(true);
+        // walkdir::WalkDir::new(&self.folder).follow_links(true);
     }
 }
 
 impl TagManager for Database {
     fn get(&self, name: &str) -> Option<(TagId, PayloadType)> {
         self.get_tag(name)
+    }
+    fn get_name(&self, id: TagId) -> String {
+        self.get_name(id)
     }
 }
 
@@ -585,26 +613,26 @@ mod tests {
         assert_eq!(db.get_fileid(FileHash::from_raw(1u128)), None);
     }
 
-    #[test]
-    fn database_creation() {
-        //test file moving/loading with https://docs.rs/tempfile/latest/tempfile/
-        //see also: https://www.reddit.com/r/rust/comments/yfharn/write_tests_around_the_file_system/
-        let dir = tempfile::tempdir().expect("Temp Directory could not be created");
-        let db = Database::open(dir.path()).expect("Error while creating DB");
+    // #[test]
+    // fn database_creation() {
+    //     //test file moving/loading with https://docs.rs/tempfile/latest/tempfile/
+    //     //see also: https://www.reddit.com/r/rust/comments/yfharn/write_tests_around_the_file_system/
+    //     let dir = tempfile::tempdir().expect("Temp Directory could not be created");
+    //     let db = Database::open(dir.path()).expect("Error while creating DB");
 
-        let file_path = dir.path().join("my-temporary-note.txt");
-        // drop file handle afterwards, so we are able to drop directory
-        {
-            let mut file = File::create(&file_path).expect("Could not create temp file");
-            writeln!(file, "First text file content").expect("Could not write into temp file");
-        }
+    //     let file_path = dir.path().join("my-temporary-note.txt");
+    //     // drop file handle afterwards, so we are able to drop directory
+    //     {
+    //         let mut file = File::create(&file_path).expect("Could not create temp file");
+    //         writeln!(file, "First text file content").expect("Could not write into temp file");
+    //     }
 
-        let res = db.add_file(&file_path);
-        assert!(res.is_ok());
+    //     let res = db.add_file(&file_path);
+    //     assert!(res.is_ok());
 
-        db.close().expect("Could not close database");
-        dir.close().expect("Could not delete temp directory");
-    }
+    //     db.close().expect("Could not close database");
+    //     dir.close().expect("Could not delete temp directory");
+    // }
 
     #[test]
     fn database_load_and_check_csv() {

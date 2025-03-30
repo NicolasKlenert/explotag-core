@@ -333,6 +333,10 @@ mod tests {
                 _ => None,
             }
         }
+
+        fn get_name(&self, _: TagId) -> String {
+            unreachable!()
+        }
     }
 
     #[test]

@@ -8,7 +8,6 @@ use rusqlite::ToSql;
 pub use statement::StatementCreator;
 
 pub mod condition;
-pub mod insert;
 pub mod relation;
 mod statement;
 pub mod tag;

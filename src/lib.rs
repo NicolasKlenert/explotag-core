@@ -1,3 +1,4 @@
+use database::Database;
 use serde::{Deserialize, Serialize};
 pub mod database;
 mod list;
@@ -13,6 +14,15 @@ macro_rules! test_file {
             "/resources/test/",
             $fname
         ))
+    };
+}
+
+// open the database
+thread_local! {
+    pub static DB: Database = {
+        // get config/correct path
+        let project_dirs = directories::ProjectDirs::from("", "", "Explotag").expect("No home folder exists!");
+        Database::open(project_dirs.data_local_dir()).expect("Failed to open database")
     };
 }
 

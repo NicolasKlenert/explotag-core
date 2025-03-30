@@ -12,20 +12,20 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["std"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+rusqlite = { version = "0.34", features = ["bundled"] }
 log = "0.4"
 walkdir = "2"
 thiserror = "2.0"
-base64 = "0.22"                                                     # encoding/decoding ids
-winapi-util = "0.1"                                                 # safe winapi
-figment = { version = "0.10" }                                      # configuration
-skillratings = "0.27"                                               # for score
-bytemuck = { version = "1.22", features = ["derive"] }              # decode/encode tags
-strum = { version = "0.27", features = ["derive"] }                 # enums without payload
-enumset = "1.1"                                                     # enum bitmask
-smartstring = "1.0.1"                                               # string optimization
-smallvec = "1.14"                                                   # vector optimization
+base64 = "0.22"                                                  # encoding/decoding ids
+# winapi-util = "0.1"                                  # safe winapi
+directories = "6.0"                                    # directory paths
+figment = { version = "0.10" }                         # configuration
+skillratings = "0.27"                                  # for score
+bytemuck = { version = "1.22", features = ["derive"] } # decode/encode tags
+strum = { version = "0.27", features = ["derive"] }    # enums without payload
+enumset = "1.1"                                        # enum bitmask
+smartstring = "1.0.1"                                  # string optimization
+smallvec = "1.14"                                      # vector optimization
 
 [dev-dependencies]
 tempfile = "3.17" # create temp file and directories

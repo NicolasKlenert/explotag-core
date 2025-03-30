@@ -56,16 +56,16 @@ mod tests {
     fn simple_seeker() {
         let input = "test seeker";
         let mut seeker = AsciiSeeker::new(input);
-        assert_eq!(seeker.next(), Some(Ascii::SmallT));
+        assert_eq!(seeker.current(), Some(Ascii::SmallT));
         assert_eq!(seeker.next(), Some(Ascii::SmallE));
         assert_eq!(seeker.next(), Some(Ascii::SmallS));
         assert_eq!(seeker.next(), Some(Ascii::SmallT));
+        assert_eq!(seeker.next(), Some(Ascii::Space));
         let token1 = seeker.consume();
         assert_eq!(token1, "test");
-        assert_eq!(seeker.next(), Some(Ascii::Space));
+        assert_eq!(seeker.next(), Some(Ascii::SmallS));
         let token2 = seeker.consume();
         assert_eq!(token2, " ");
-        assert_eq!(seeker.next(), Some(Ascii::SmallS));
         assert_eq!(seeker.next(), Some(Ascii::SmallE));
         assert_eq!(seeker.next(), Some(Ascii::SmallE));
         assert_eq!(seeker.next(), Some(Ascii::SmallK));
