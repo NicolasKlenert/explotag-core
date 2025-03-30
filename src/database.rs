@@ -174,7 +174,7 @@ impl Database {
                 return Err("Detected Payload Type does not coincide with Tag Type".into());
             }
             // check tag
-            if !self.has_tag(fileid, tagid, payload) {
+            if !self.has_tag(fileid, tagid, &payload) {
                 return Ok(false);
             }
         }
@@ -294,9 +294,9 @@ impl Database {
         }
     }
 
-    pub fn has_tag(&self, file: FileId, tag: TagId, payload: Payload) -> bool {
+    pub fn has_tag(&self, file: FileId, tag: TagId, payload: &Payload) -> bool {
         let mut creator = StatementCreator::new();
-        let query = TagQuery::equal(file, tag, payload);
+        let query = TagQuery::equal(file, tag, payload.clone());
         query.build_sql(&mut creator);
         let mut stmt = creator
             .stmt(&self.conn)
@@ -624,6 +624,24 @@ mod tests {
         assert!(db
             .contains_csv(test_file!("db.csv"))
             .expect("Checking CSV should work"));
+    }
+
+    #[test]
+    fn database_add_tag() {
+        let db = Database::dummy().unwrap();
+        let file1 = db.insert_fileid(FileHash::from_str("file1"));
+        let file2 = db.insert_fileid(FileHash::from_str("file2"));
+        let tag1 = db.create_tag("tag1", PayloadType::None);
+        let tag2 = db.create_tag("tag2", PayloadType::Date);
+        let payload1 = Payload::None(NoPayload::new());
+        let payload2 = Payload::Date(Date::new(2024, 1, 1).unwrap());
+        db.add_tag(file1, tag1, &payload1);
+        db.add_tag(file2, tag2, &payload2);
+        assert!(db.has_tag(file1, tag1, &payload1));
+        assert!(db.has_tag(file2, tag2, &payload2));
+        assert!(!db.has_tag(file1, tag2, &payload2));
+        assert!(!db.has_tag(file1, tag2, &payload1));
+        assert!(!db.has_tag(file1, tag1, &payload2));
     }
 
     #[test]
