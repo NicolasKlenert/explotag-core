@@ -1,9 +1,13 @@
-use std::str::FromStr;
+use std::{
+    fmt::{Display, Formatter, Write},
+    marker::{PhantomData, PhantomPinned},
+    ops::Index,
+    str::FromStr,
+};
 
 use bytemuck::PodCastError;
 use date::Date;
 use datetime::DateTime;
-use enumset::EnumSet;
 use manager::TagManager;
 use none::NoPayload;
 use rusqlite::{
@@ -12,10 +16,11 @@ use rusqlite::{
 };
 use score::Score;
 use serde_json::map::Iter;
-use strum::EnumDiscriminants;
 use time::Time;
 
-use super::SqlColumnInformation;
+use crate::ConcatString;
+
+use super::{column::ToSqlInsertionParam, SqlColumnInformation};
 use super::{parser::ParseError, query::StatementCreator};
 
 pub mod date;
@@ -75,227 +80,6 @@ pub trait ToRaw: Sized + bytemuck::NoUninit {
     }
 }
 
-pub struct ColumnIterator<T>
-where
-    T: enumset::EnumSetType,
-{
-    iter: enumset::EnumSetIter<T>,
-}
-
-impl<T> ColumnIterator<T>
-where
-    T: enumset::EnumSetType + SqlColumn,
-{
-    pub fn new(set: &EnumSet<T>) -> Self {
-        Self { iter: set.iter() }
-    }
-
-    pub fn param<V>(self, value: &V) -> ParamIterator<V>
-    where
-        V: ToSqlInsertionParam<Datapoint = T>,
-    {
-        ParamIterator::new(self, value)
-    }
-
-    pub fn sql(mut self, inserter: &mut StatementCreator<'_>) {
-        #[allow(clippy::comparison_chain)]
-        if self.len() == 1 {
-            inserter.insert_text(self.next().unwrap().name());
-        } else if self.len() > 1 {
-            inserter.insert_char('(');
-            inserter.insert_text(self.next().unwrap().name());
-            for column in self {
-                inserter.insert_char(',');
-                inserter.insert_text(column.name());
-            }
-            inserter.insert_char(')');
-        }
-    }
-
-    pub fn to_string(mut self, text: &mut String) {
-        #[allow(clippy::comparison_chain)]
-        if self.iter.len() == 1 {
-            text.push_str(self.next().unwrap().name());
-        } else if self.iter.len() > 1 {
-            text.push('(');
-            text.push_str(self.next().unwrap().name());
-            for column in self {
-                text.push(',');
-                text.push_str(column.name());
-            }
-            text.push(')');
-        }
-    }
-
-    pub fn sql_upsert(self, text: &mut String) {
-        if self.len() == 0 {
-            text.push_str("NOTHING");
-        } else {
-            text.push_str("UPDATE SET");
-            for column in self {
-                text.push(' ');
-                text.push_str(column.name());
-                text.push_str(" = excluded.");
-                text.push_str(column.name());
-                text.push_str(", ");
-            }
-            text.pop();
-            text.pop();
-        }
-        text.push(';');
-    }
-}
-
-impl<T: enumset::EnumSetType> Iterator for ColumnIterator<T> {
-    type Item = <enumset::EnumSetIter<T> as Iterator>::Item;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.iter.next()
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.iter.size_hint()
-    }
-}
-
-impl<T: enumset::EnumSetType> ExactSizeIterator for ColumnIterator<T> {}
-
-pub struct ParamIterator<'v, V>
-where
-    V: ToSqlInsertionParam,
-{
-    iter: ColumnIterator<V::Datapoint>,
-    value: &'v V,
-}
-
-impl<'v, V: ToSqlInsertionParam> ParamIterator<'v, V> {
-    pub fn new(iter: ColumnIterator<V::Datapoint>, value: &'v V) -> Self {
-        Self { iter, value }
-    }
-
-    pub fn sql(mut self, inserter: &mut StatementCreator<'v>) {
-        inserter.insert_char(' ');
-        #[allow(clippy::comparison_chain)]
-        if self.len() == 1 {
-            inserter.insert_one("?", self.next().unwrap());
-        } else if self.len() > 1 {
-            inserter.insert_char('(');
-            inserter.insert_one("?", self.next().unwrap());
-            for v in self {
-                inserter.insert_one(",?", v);
-            }
-            inserter.insert_char(')');
-        }
-    }
-}
-
-impl<'v, V: ToSqlInsertionParam> Iterator for ParamIterator<'v, V> {
-    type Item = ToSqlOutput<'v>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        Some(self.value.param(self.iter.next()?))
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.iter.size_hint()
-    }
-}
-
-impl<V: ToSqlInsertionParam> ExactSizeIterator for ParamIterator<'_, V> {}
-
-pub struct CreateIterator<'r, T>
-where
-    T: enumset::EnumSetType + SqlColumn,
-{
-    iter: ColumnIterator<T>,
-    row: &'r rusqlite::Row<'r>,
-}
-
-impl<'r, T> CreateIterator<'r, T>
-where
-    T: enumset::EnumSetType + SqlColumn,
-{
-    pub fn new(iter: ColumnIterator<T>, row: &'r rusqlite::Row) -> Self {
-        Self { iter, row }
-    }
-
-    pub fn next_convert<S: FromSql>(&mut self) -> Result<S, ParseError> {
-        S::column_result(self.next().ok_or(ParseError::InvalidPayload)?)
-            .map_err(|_| ParseError::InvalidPayload)
-    }
-}
-
-impl<'r, T> Iterator for CreateIterator<'r, T>
-where
-    T: enumset::EnumSetType + SqlColumn,
-{
-    type Item = ValueRef<'r>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        // unwrap is fine as name of column MUST be correct
-        Some(self.row.get_ref_unwrap(self.iter.next()?.name()))
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.iter.size_hint()
-    }
-}
-
-impl<T: enumset::EnumSetType + SqlColumn> ExactSizeIterator for CreateIterator<'_, T> {}
-
-pub trait SqlColumn {
-    fn name(&self) -> &'static str;
-    fn info(&self) -> SqlColumnInformation;
-}
-// maybe use an enum dependent on the columns and such -> that is, column type etc it set in the enum.
-// the mask would be an enum-set https://docs.rs/enumset/latest/enumset/
-// param would want a specific enum for the set
-pub trait ToSqlInsertionParam
-where
-    Self: Sized,
-{
-    const TABLE: &'static str;
-    type Datapoint: enumset::EnumSetType + SqlColumn;
-
-    /**
-     * Return the value of the specific datapoint.
-     */
-    fn param(&self, datapoint: Self::Datapoint) -> ToSqlOutput;
-
-    /**
-     * Parse a string to Self, returning a mask of all datapoints found/interpreted.
-     */
-    fn parse_default(text: &str) -> Option<(Self, EnumSet<Self::Datapoint>)>;
-    fn parse_with_mask(text: &str, mask: &EnumSet<Self::Datapoint>) -> Option<Self>;
-
-    // takes an iterator over ValueRef, same order columns();
-    fn create(iter: CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError>;
-
-    fn columns() -> ColumnIterator<Self::Datapoint> {
-        Self::columns_with_mask(EnumSet::<Self::Datapoint>::all())
-    }
-
-    fn columns_with_mask(mask: EnumSet<Self::Datapoint>) -> ColumnIterator<Self::Datapoint> {
-        ColumnIterator::new(&mask)
-    }
-
-    // /**
-    //  * Returns an iterator containting the values of all datapoints in order.
-    //  *
-    //  *
-    //  */
-    // fn params(&self) -> impl ExactSizeIterator<Item = impl ToSql> {
-    //     Self::columns().map(|datapoint| self.param(datapoint))
-    // }
-
-    // fn params_with_mask(
-    //     &self,
-    //     mask: EnumSet<Self::Datapoint>,
-    // ) -> impl ExactSizeIterator<Item = impl ToSql> {
-    //     Self::columns_with_mask(mask).map(|datapoint| self.param(datapoint))
-    // }
-}
-
 // Not possible
 // impl<T: RangedFromStr> FromStr for T {
 //     type Err = T::Err;
@@ -305,14 +89,23 @@ where
 //     }
 // }
 
-#[derive(Debug, EnumDiscriminants, PartialEq, Eq, Clone)]
-#[strum_discriminants(name(PayloadType))]
+#[derive(Debug, PartialEq, Eq, Clone)]
 pub enum Payload {
     None(NoPayload),
     Score(Score),
     Date(Date),
     Time(Time),
     DateTime(DateTime),
+}
+
+// DERIVE: could be implemented by strum::EnumDiscriminant (for example)
+#[derive(Debug, PartialEq, Eq, Copy, Clone)]
+pub enum PayloadType {
+    None,
+    Score,
+    Date,
+    Time,
+    DateTime,
 }
 
 impl PayloadType {
@@ -367,6 +160,17 @@ impl PayloadType {
 }
 
 impl Payload {
+    // DERIVE: could be implemented by strum::EnumDiscriminant (for example)
+    pub fn discriminant(&self) -> PayloadType {
+        match self {
+            Payload::None(_) => PayloadType::None,
+            Payload::Score(_) => PayloadType::Score,
+            Payload::Date(_) => PayloadType::Date,
+            Payload::Time(_) => PayloadType::Time,
+            Payload::DateTime(_) => PayloadType::DateTime,
+        }
+    }
+
     pub fn from_blob(payload_type: PayloadType, blob: &[u8]) -> Result<Self, TagError> {
         payload_type.with_raw(blob)
     }

@@ -1,8 +1,10 @@
-use crate::database::parser::ParseError;
+use crate::database::{
+    column::{ColumnSet, SqlColumn, ToSqlInsertionParam},
+    parser::ParseError,
+};
 
-use super::{FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
+use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
-use enumset::EnumSetType;
 use rusqlite::types::ToSqlOutput;
 use std::str::FromStr;
 
@@ -34,14 +36,24 @@ impl FromStr for NoPayload {
     }
 }
 
-#[derive(EnumSetType, Debug)]
+#[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum NoPayloadData {}
 
 impl SqlColumn for NoPayloadData {
+    const SIZE: usize = 0;
+
     fn name(&self) -> &'static str {
         unreachable!()
     }
     fn info(&self) -> crate::database::SqlColumnInformation {
+        unreachable!()
+    }
+
+    fn into_u8(self) -> u8 {
+        0
+    }
+
+    fn from_u8(val: u8) -> Self {
         unreachable!()
     }
 }
@@ -54,17 +66,18 @@ impl ToSqlInsertionParam for NoPayload {
         unreachable!()
     }
 
-    fn parse_default(text: &str) -> Option<(Self, enumset::EnumSet<Self::Datapoint>)> {
+    fn parse_default(text: &str) -> Option<(Self, ColumnSet<Self::Datapoint>)> {
         todo!()
     }
 
-    fn parse_with_mask(text: &str, _: &enumset::EnumSet<Self::Datapoint>) -> Option<Self> {
+    fn parse_with_mask(text: &str, _: &ColumnSet<Self::Datapoint>) -> Option<Self> {
         todo!()
     }
 
-    fn create(_: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {
-        Ok(NoPayload::new())
-    }
+    // fn create(_: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {
+    //     Ok(NoPayload::new())
+    // }
+
     // const COLUMNS: [&'static str; 0] = [];
     // const COLUMN_TYPES: [SqlType; 0] = [];
     // type ParamTypes = ();

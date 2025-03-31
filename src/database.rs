@@ -1,3 +1,4 @@
+mod column;
 mod file;
 mod parser;
 mod query;
@@ -8,23 +9,23 @@ mod tag;
 use core::panic;
 use std::{
     error::Error,
+    fmt::format,
     fs::File,
     io::BufRead,
     path::{Path, PathBuf},
     str::FromStr,
 };
 
+use column::{SqlColumn, ToSqlInsertionParam};
 use file::{FileHash, FileId};
 use parser::{insert::InsertionParser, ParseError};
 use query::{tag::TagQuery, Query, StatementCreator};
-use strum::IntoDiscriminant;
-use tag::{
-    date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, SqlColumn, Tag, TagId,
-    ToSqlInsertionParam,
-};
+use tag::{date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, Tag, TagId};
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
 use rusqlite::{Connection, OptionalExtension, ToSql};
+
+use crate::delcat;
 
 pub trait BuildSQL {
     fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>);
@@ -321,7 +322,7 @@ impl Database {
             sql.push_str(" NOTHING");
         } else {
             sql.push_str(" UPDATE SET");
-            for column in T::columns() {
+            for column in T::columns().iter() {
                 sql.push(' ');
                 sql.push_str(column.name());
                 sql.push_str(" = excluded.");
@@ -348,7 +349,7 @@ impl Database {
         stmt.raw_bind_parameter(2, tag)
             .expect("Binding Parameter failed");
         let mut cnt = 3;
-        for param in T::columns().param(value) {
+        for param in T::columns().param(value).iter() {
             stmt.raw_bind_parameter(cnt, param)
                 .expect("Binding Parameter failed");
             cnt += 1;
@@ -399,10 +400,10 @@ impl Database {
         let Ok(filehash) = FileHash::from_path(file) else {
             return None;
         };
-        Some(self.get_alll_tags(self.get_fileid(filehash)?))
+        Some(self.get_all_tags(self.get_fileid(filehash)?))
     }
 
-    fn get_alll_tags(&self, file: FileId) -> Vec<Tag> {
+    fn get_all_tags(&self, file: FileId) -> Vec<Tag> {
         let mut tags = Vec::new();
         // get all different kind of tags
         self.get_all_tags_generic::<NoPayload>(file, &mut tags);
@@ -411,6 +412,7 @@ impl Database {
     }
 
     fn get_all_tags_generic<T: ToSqlInsertionParam>(&self, file: FileId, tags: &mut Vec<Tag>) {
+        // let sql = delcat!("SELECT {} from {} WHERE fileid=?1", T::columns(), T::TABLE);
         todo!()
     }
 
@@ -520,7 +522,7 @@ impl Database {
             tagid       INTEGER NOT NULL,",
             T::TABLE,
         );
-        for column in T::columns() {
+        for column in T::columns().iter() {
             sql.push_str(column.name());
             sql.push_str("          ");
             sql.push_str(column.info().to_sql());
@@ -642,6 +644,31 @@ mod tests {
         assert!(!db.has_tag(file1, tag2, &payload2));
         assert!(!db.has_tag(file1, tag2, &payload1));
         assert!(!db.has_tag(file1, tag1, &payload2));
+    }
+
+    #[test]
+    fn database_get_tags() {
+        let db = Database::dummy().unwrap();
+        let file1 = db.insert_fileid(FileHash::from_str("file1"));
+        let tag1 = db.create_tag("tag1", PayloadType::None);
+        let tag2 = db.create_tag("tag2", PayloadType::Date);
+        let payload1 = Payload::None(NoPayload::new());
+        let payload2 = Payload::Date(Date::new(2024, 1, 1).unwrap());
+        db.add_tag(file1, tag1, &payload1);
+        db.add_tag(file1, tag2, &payload2);
+        assert_eq!(
+            db.get_all_tags(file1),
+            vec![
+                Tag {
+                    tag: tag1,
+                    payload: payload1,
+                },
+                Tag {
+                    tag: tag2,
+                    payload: payload2
+                }
+            ]
+        );
     }
 
     #[test]

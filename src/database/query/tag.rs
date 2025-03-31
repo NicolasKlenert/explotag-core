@@ -1,5 +1,4 @@
 use rusqlite::ToSql;
-use strum::IntoDiscriminant;
 
 use crate::database::{
     file::FileId,

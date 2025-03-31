@@ -1,8 +1,11 @@
-use crate::database::{parser::ParseError, SqlColumnAffinity, SqlColumnInformation};
+use crate::database::{
+    column::{ColumnSet, SqlColumn, ToSqlInsertionParam},
+    parser::ParseError,
+    SqlColumnAffinity, SqlColumnInformation,
+};
 
-use super::{optionparse::OptionParseExt, FromRaw, SqlColumn, ToRaw, ToSqlInsertionParam};
+use super::{optionparse::OptionParseExt, FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
-use enumset::EnumSetType;
 use rusqlite::{types::FromSql, types::ToSqlOutput, ToSql};
 use std::{fmt::Display, num::NonZeroU8, str::FromStr};
 use time::error::Parse;
@@ -18,11 +21,12 @@ pub struct Date {
     day: Option<NonZeroU8>,
 }
 
-#[derive(EnumSetType, Debug)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[repr(u8)]
 pub enum DateData {
-    Year,
-    Month,
-    Day,
+    Year = 0b1,
+    Month = 0b10,
+    Day = 0b100,
 }
 
 pub const fn is_leap_year(year: u16) -> bool {
@@ -138,6 +142,8 @@ impl FromRaw for Date {
 impl ToRaw for Date {}
 
 impl SqlColumn for DateData {
+    const SIZE: usize = 3;
+
     fn name(&self) -> &'static str {
         match self {
             DateData::Year => "year",
@@ -162,6 +168,14 @@ impl SqlColumn for DateData {
             },
         }
     }
+
+    fn into_u8(self) -> u8 {
+        self as u8
+    }
+
+    fn from_u8(val: u8) -> Self {
+        unsafe { ::std::mem::transmute(val) }
+    }
 }
 
 // Each data point needs column-names, a mask for that, tablename, params...
@@ -179,20 +193,20 @@ impl ToSqlInsertionParam for Date {
         }
     }
 
-    fn parse_default(text: &str) -> Option<(Self, enumset::EnumSet<Self::Datapoint>)> {
+    fn parse_default(text: &str) -> Option<(Self, ColumnSet<Self::Datapoint>)> {
         todo!()
     }
 
-    fn parse_with_mask(text: &str, mask: &enumset::EnumSet<Self::Datapoint>) -> Option<Self> {
+    fn parse_with_mask(text: &str, mask: &ColumnSet<Self::Datapoint>) -> Option<Self> {
         todo!()
     }
 
-    fn create(mut iter: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {
-        let year: u16 = iter.next_convert()?;
-        let month: Option<NonZeroU8> = iter.next_convert()?;
-        let day: Option<NonZeroU8> = iter.next_convert()?;
-        Self::new_optional(year, month, day).ok_or(ParseError::InvalidPayload)
-    }
+    // fn create(mut iter: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {
+    //     let year: u16 = iter.next_convert()?;
+    //     let month: Option<NonZeroU8> = iter.next_convert()?;
+    //     let day: Option<NonZeroU8> = iter.next_convert()?;
+    //     Self::new_optional(year, month, day).ok_or(ParseError::InvalidPayload)
+    // }
 }
 
 impl Date {}
