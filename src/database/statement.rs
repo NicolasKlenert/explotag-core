@@ -2,26 +2,26 @@ use rusqlite::{types::ToSqlOutput, Connection, Rows, Statement};
 
 mod join;
 
-pub trait BuildSQL {
-    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>);
+pub trait BuildSQL<'a> {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>);
 }
 
-impl BuildSQL for String {
-    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
-        inserter.push_str(self);
+impl<'a> BuildSQL<'a> for String {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+        inserter.push_str(&self);
     }
 }
 
-impl BuildSQL for str {
-    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
-        inserter.push_str(self);
+impl<'a> BuildSQL<'a> for &str {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+        inserter.push_str(&self);
     }
 }
 
-impl BuildSQL for ToSqlOutput<'_> {
-    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+impl<'a> BuildSQL<'a> for ToSqlOutput<'a> {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         inserter.push_char('?');
-        // inserter.push_param(self);
+        inserter.push_param(self);
     }
 }
 

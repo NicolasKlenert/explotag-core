@@ -28,8 +28,8 @@ impl TagQuery {
     }
 }
 
-impl BuildSQL for TagQuery {
-    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+impl<'a> BuildSQL<'a> for &'a TagQuery {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         delcat!(inserter, "SELECT 1 FROM " self.payload.discriminant().tablename() " t2 WHERE t2.fileid = ? AND t2.tagid = ?");
         inserter.push_param(self.file.to_sql().expect("SQL Conversion failed"));
         inserter.push_param(self.tag.to_sql().expect("SQL Conversion failed"));

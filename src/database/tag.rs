@@ -18,7 +18,7 @@ use score::Score;
 use serde_json::map::Iter;
 use time::Time;
 
-use super::{column::ToSqlInsertionParam, SqlColumnInformation};
+use super::{column::ToSqlInsertionParam, statement::BuildSQL, SqlColumnInformation};
 use super::{parser::ParseError, statement::SqlStatement};
 
 pub mod date;
@@ -183,10 +183,20 @@ impl Payload {
         }
     }
 
-    pub fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+    // pub fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+    //     match self {
+    //         Payload::None(nopayload) => NoPayload::columns().param(nopayload).sql(inserter),
+    //         Payload::Date(date) => Date::columns().param(date).sql(inserter),
+    //         _ => todo!(),
+    //     }
+    // }
+}
+
+impl<'a> BuildSQL<'a> for &Payload {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         match self {
-            Payload::None(nopayload) => NoPayload::columns().param(nopayload).sql(inserter),
-            Payload::Date(date) => Date::columns().param(date).sql(inserter),
+            // Payload::None(nopayload) => NoPayload::columns().param(nopayload).sql(inserter),
+            // Payload::Date(date) => Date::columns().param(date).sql(inserter),
             _ => todo!(),
         }
     }

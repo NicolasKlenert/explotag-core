@@ -49,8 +49,8 @@ impl Query {
     }
 }
 
-impl BuildSQL for Query {
-    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+impl<'a> BuildSQL<'a> for &'a Query {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         inserter.push_str("SELECT DISTINCT id AS fileid");
         if let Some(id) = self.sort.as_ref() {
             inserter.push(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload",
@@ -73,8 +73,8 @@ impl BuildSQL for Query {
     }
 }
 
-impl BuildSQL for QueryTagToken {
-    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+impl<'a> BuildSQL<'a> for &'a QueryTagToken {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         match self {
             QueryTagToken::Tag(tag_query) => tag_query.build_sql(inserter),
             QueryTagToken::And => inserter.push_str(" AND"),

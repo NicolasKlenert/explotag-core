@@ -357,10 +357,10 @@ impl Database {
      */
     pub fn query(&self, query: &str) -> Result<Vec<FileId>, ParseError> {
         let query = Query::parse(self, query)?;
-        Ok(self.query_raw(query))
+        Ok(self.query_raw(&query))
     }
 
-    pub fn query_raw<Q: BuildSQL>(&self, query: Q) -> Vec<FileId> {
+    pub fn query_raw<'a, Q: BuildSQL<'a>>(&self, query: Q) -> Vec<FileId> {
         let mut creator = SqlStatement::new();
         query.build_sql(&mut creator);
         let mut stmt = creator

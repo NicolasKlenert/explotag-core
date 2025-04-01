@@ -20,8 +20,8 @@ pub enum QueryConditionToken {
     RightParenthesis,
 }
 
-impl BuildSQL for QueryConditionToken {
-    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+impl<'a> BuildSQL<'a> for &QueryConditionToken {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         todo!()
     }
 }
@@ -47,8 +47,8 @@ impl TagConditionQuery {
     }
 }
 
-impl BuildSQL for TagConditionQuery {
-    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+impl<'a> BuildSQL<'a> for &'a TagConditionQuery {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         delcat!(inserter, " EXISTS (SELECT 1 FROM " self.payload_type.tablename() " t2 WHERE t2.fileid = t1.id AND t2.tagid = ?");
         inserter.push_param(self.tag.to_sql().expect("SQL Conversion failed"));
         if self.conditions.is_empty() {

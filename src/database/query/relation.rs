@@ -38,8 +38,8 @@ impl Relation {
     }
 }
 
-impl BuildSQL for Relation {
-    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+impl<'a> BuildSQL<'a> for &Relation {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         inserter.push_str(match self {
             Relation::Equal => "=",
             Relation::NotEqual => "<>",
