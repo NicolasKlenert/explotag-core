@@ -2,6 +2,7 @@ mod column;
 mod file;
 mod parser;
 mod query;
+mod statement;
 mod tag;
 
 // Because creating own database is a lot of work, we use surrealDB for now!
@@ -9,7 +10,6 @@ mod tag;
 use core::panic;
 use std::{
     error::Error,
-    fmt::format,
     fs::File,
     io::BufRead,
     path::{Path, PathBuf},
@@ -19,17 +19,12 @@ use std::{
 use column::{SqlColumn, ToSqlInsertionParam};
 use file::{FileHash, FileId};
 use parser::{insert::InsertionParser, ParseError};
-use query::{tag::TagQuery, Query, StatementCreator};
+use query::{tag::TagQuery, Query};
+use statement::{BuildSQL, SqlStatement};
 use tag::{date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, Tag, TagId};
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
-use rusqlite::{Connection, OptionalExtension, ToSql};
-
-use crate::delcat;
-
-pub trait BuildSQL {
-    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>);
-}
+use rusqlite::{Connection, OptionalExtension};
 
 /**
  * This is different to SqlType, as null can not be an affinity
@@ -296,7 +291,7 @@ impl Database {
     }
 
     pub fn has_tag(&self, file: FileId, tag: TagId, payload: &Payload) -> bool {
-        let mut creator = StatementCreator::new();
+        let mut creator = SqlStatement::new();
         let query = TagQuery::equal(file, tag, payload.clone());
         query.build_sql(&mut creator);
         let mut stmt = creator
@@ -366,7 +361,7 @@ impl Database {
     }
 
     pub fn query_raw<Q: BuildSQL>(&self, query: Q) -> Vec<FileId> {
-        let mut creator = StatementCreator::new();
+        let mut creator = SqlStatement::new();
         query.build_sql(&mut creator);
         let mut stmt = creator
             .stmt(&self.conn)

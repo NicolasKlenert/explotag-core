@@ -1,4 +1,4 @@
-use super::{statement::StatementCreator, BuildSQL};
+use super::super::{statement::SqlStatement, BuildSQL};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Relation {
@@ -39,8 +39,8 @@ impl Relation {
 }
 
 impl BuildSQL for Relation {
-    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
-        inserter.insert_text(match self {
+    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+        inserter.push_str(match self {
             Relation::Equal => "=",
             Relation::NotEqual => "<>",
             Relation::Less => "<",

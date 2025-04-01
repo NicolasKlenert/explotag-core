@@ -18,10 +18,8 @@ use score::Score;
 use serde_json::map::Iter;
 use time::Time;
 
-use crate::ConcatString;
-
 use super::{column::ToSqlInsertionParam, SqlColumnInformation};
-use super::{parser::ParseError, query::StatementCreator};
+use super::{parser::ParseError, statement::SqlStatement};
 
 pub mod date;
 pub mod daterange;
@@ -131,7 +129,7 @@ impl PayloadType {
         }
     }
 
-    pub fn build_sql_columns<'a>(&self, inserter: &mut StatementCreator<'a>) {
+    pub fn build_sql_columns<'a>(&self, inserter: &mut SqlStatement<'a>) {
         match self {
             PayloadType::None => NoPayload::columns().sql(inserter),
             PayloadType::Date => Date::columns().sql(inserter),
@@ -185,7 +183,7 @@ impl Payload {
         }
     }
 
-    pub fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
+    pub fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
         match self {
             Payload::None(nopayload) => NoPayload::columns().param(nopayload).sql(inserter),
             Payload::Date(date) => Date::columns().param(date).sql(inserter),

@@ -2,11 +2,12 @@ use rusqlite::ToSql;
 
 use crate::database::{
     file::FileId,
+    statement::delcat,
     tag::{Payload, TagId},
     BuildSQL,
 };
 
-use super::{relation::Relation, StatementCreator};
+use super::{relation::Relation, SqlStatement};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TagQuery {
@@ -28,20 +29,14 @@ impl TagQuery {
 }
 
 impl BuildSQL for TagQuery {
-    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
-        let sql = format!(
-            "SELECT 1 FROM {} t2 WHERE t2.fileid = ? AND t2.tagid = ?",
-            self.payload.discriminant().tablename()
-        );
-        inserter.insert_two(
-            &sql,
-            self.file.to_sql().expect("SQL Conversion failed"),
-            self.tag.to_sql().expect("SQL Conversion failed"),
-        );
+    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+        delcat!(inserter, "SELECT 1 FROM " self.payload.discriminant().tablename() " t2 WHERE t2.fileid = ? AND t2.tagid = ?");
+        inserter.push_param(self.file.to_sql().expect("SQL Conversion failed"));
+        inserter.push_param(self.tag.to_sql().expect("SQL Conversion failed"));
         if matches!(self.payload, Payload::None(_)) {
             return;
         }
-        inserter.insert_text(" AND ");
+        inserter.push_str(" AND ");
         self.payload.discriminant().build_sql_columns(inserter);
         self.relation.build_sql(inserter);
         self.payload.build_sql(inserter);

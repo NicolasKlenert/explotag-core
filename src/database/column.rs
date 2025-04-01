@@ -5,10 +5,8 @@ use std::{
 
 use rusqlite::types::{FromSql, ToSqlOutput, ValueRef};
 
-use crate::ConcatString;
-
 use super::SqlColumnInformation;
-use super::{parser::ParseError, query::StatementCreator};
+use super::{parser::ParseError, statement::SqlStatement};
 
 /**
  * Set of columns. We do not use const generics, as traits are not yet able to have them.
@@ -89,7 +87,7 @@ where
         ParamSet::new(self, value)
     }
 
-    pub fn sql(mut self, inserter: &mut StatementCreator<'_>) {
+    pub fn sql(mut self, inserter: &mut SqlStatement<'_>) {
         // #[allow(clippy::comparison_chain)]
         // if self.len() == 1 {
         //     inserter.insert_text(self.next().unwrap().name());
@@ -166,30 +164,30 @@ impl<T: SqlColumn + Display> Display for ColumnSet<T> {
 //     }
 // }
 
-impl<T> ConcatString for ColumnSet<T>
-where
-    T: SqlColumn,
-{
-    fn concat_string(&self, text: &mut String) {
-        todo!()
-        // #[allow(clippy::comparison_chain)]
-        // if self.size() == 1 {
-        //     text.push_str(self.next().unwrap().name());
-        // } else if self.size() > 1 {
-        //     text.push('(');
-        //     text.push_str(self.next().unwrap().name());
-        //     for column in self {
-        //         text.push(',');
-        //         text.push_str(column.name());
-        //     }
-        //     text.push(')');
-        // }
-    }
+// impl<T> ConcatString for ColumnSet<T>
+// where
+//     T: SqlColumn,
+// {
+//     fn concat_string(&self, text: &mut String) {
+//         todo!()
+//         // #[allow(clippy::comparison_chain)]
+//         // if self.size() == 1 {
+//         //     text.push_str(self.next().unwrap().name());
+//         // } else if self.size() > 1 {
+//         //     text.push('(');
+//         //     text.push_str(self.next().unwrap().name());
+//         //     for column in self {
+//         //         text.push(',');
+//         //         text.push_str(column.name());
+//         //     }
+//         //     text.push(')');
+//         // }
+//     }
 
-    fn concat_len(&self) -> usize {
-        self.size()
-    }
-}
+//     fn concat_len(&self) -> usize {
+//         self.size()
+//     }
+// }
 
 pub struct ColumnIterator<T> {
     set: u8,
@@ -300,7 +298,7 @@ impl<'v, V: ToSqlInsertionParam> ParamSet<'v, V> {
         }
     }
 
-    pub fn sql(mut self, inserter: &mut StatementCreator<'v>) {
+    pub fn sql(mut self, inserter: &mut SqlStatement<'v>) {
         // inserter.insert_char(' ');
         // #[allow(clippy::comparison_chain)]
         // if self.len() == 1 {

@@ -1,3 +1,4 @@
+use super::statement::SqlStatement;
 use super::{
     parser::{query::QueryParser, ParseError},
     tag::TagId,
@@ -5,11 +6,9 @@ use super::{
 };
 use condition::TagConditionQuery;
 use rusqlite::ToSql;
-pub use statement::StatementCreator;
 
 pub mod condition;
 pub mod relation;
-mod statement;
 pub mod tag;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,38 +50,38 @@ impl Query {
 }
 
 impl BuildSQL for Query {
-    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
-        inserter.insert_text("SELECT DISTINCT id AS fileid");
+    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+        inserter.push_str("SELECT DISTINCT id AS fileid");
         if let Some(id) = self.sort.as_ref() {
-            inserter.insert_one(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload",
-            id.to_sql().expect("SQL Conversion failed"));
+            inserter.push(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload",
+            [id.to_sql().expect("SQL Conversion failed")]);
         }
-        inserter.insert_text(" FROM file t1");
+        inserter.push_str(" FROM file t1");
         if !self.tags.is_empty() {
-            inserter.insert_text(" WHERE");
+            inserter.push_str(" WHERE");
             for element in &self.tags {
                 element.build_sql(inserter);
             }
         }
         if self.sort.is_some() {
-            inserter.insert_text(" ORDER BY sorting_payload");
+            inserter.push_str(" ORDER BY sorting_payload");
             if self.sort_descending {
-                inserter.insert_text(" DESC");
+                inserter.push_str(" DESC");
             }
         }
-        inserter.insert_char(';');
+        inserter.push_char(';');
     }
 }
 
 impl BuildSQL for QueryTagToken {
-    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
+    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
         match self {
             QueryTagToken::Tag(tag_query) => tag_query.build_sql(inserter),
-            QueryTagToken::And => inserter.insert_text(" AND"),
-            QueryTagToken::Or => inserter.insert_text(" OR"),
-            QueryTagToken::Not => inserter.insert_text(" NOT"),
-            QueryTagToken::LeftParenthesis => inserter.insert_char('('),
-            QueryTagToken::RightParenthesis => inserter.insert_char(')'),
+            QueryTagToken::And => inserter.push_str(" AND"),
+            QueryTagToken::Or => inserter.push_str(" OR"),
+            QueryTagToken::Not => inserter.push_str(" NOT"),
+            QueryTagToken::LeftParenthesis => inserter.push_char('('),
+            QueryTagToken::RightParenthesis => inserter.push_char(')'),
         }
     }
 }

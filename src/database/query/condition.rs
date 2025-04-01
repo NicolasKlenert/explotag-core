@@ -2,11 +2,12 @@ use rusqlite::ToSql;
 use smallvec::SmallVec;
 
 use crate::database::{
+    statement::delcat,
     tag::{Payload, PayloadType, TagId},
     BuildSQL,
 };
 
-use super::{relation::Relation, StatementCreator};
+use super::{relation::Relation, SqlStatement};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum QueryConditionToken {
@@ -20,7 +21,7 @@ pub enum QueryConditionToken {
 }
 
 impl BuildSQL for QueryConditionToken {
-    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
+    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
         todo!()
     }
 }
@@ -47,20 +48,17 @@ impl TagConditionQuery {
 }
 
 impl BuildSQL for TagConditionQuery {
-    fn build_sql<'a>(&'a self, inserter: &mut StatementCreator<'a>) {
-        let sql = format!(
-            " EXISTS (SELECT 1 FROM {} t2 WHERE t2.fileid = t1.id AND t2.tagid = ?",
-            self.payload_type.tablename()
-        );
-        inserter.insert_one(&sql, self.tag.to_sql().expect("SQL Conversion failed"));
+    fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {
+        delcat!(inserter, " EXISTS (SELECT 1 FROM " self.payload_type.tablename() " t2 WHERE t2.fileid = t1.id AND t2.tagid = ?");
+        inserter.push_param(self.tag.to_sql().expect("SQL Conversion failed"));
         if self.conditions.is_empty() {
-            inserter.insert_char(')');
+            inserter.push_char(')');
         } else {
-            inserter.insert_text(" AND (");
+            inserter.push_str(" AND (");
             for condition in &self.conditions {
                 condition.build_sql(inserter);
             }
-            inserter.insert_text("))");
+            inserter.push_str("))");
         }
     }
 }
