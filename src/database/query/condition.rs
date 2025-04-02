@@ -8,6 +8,7 @@ use crate::database::{
 };
 
 use super::{relation::Relation, SqlStatement};
+use crate::database::statement::plain::PlainExt;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum QueryConditionToken {
@@ -49,16 +50,15 @@ impl TagConditionQuery {
 
 impl<'a> BuildSQL<'a> for &'a TagConditionQuery {
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        delcat!(inserter, " EXISTS (SELECT 1 FROM " self.payload_type.tablename() " t2 WHERE t2.fileid = t1.id AND t2.tagid = ?");
-        inserter.push_param(self.tag.to_sql().expect("SQL Conversion failed"));
+        delcat!(inserter,
+            " EXISTS (SELECT 1 FROM "
+            self.payload_type.tablename()
+            " t2 WHERE t2.fileid = t1.id AND t2.tagid = "
+            self.tag.to_sql().expect("SQL Conversion failed"));
         if self.conditions.is_empty() {
             inserter.push_char(')');
         } else {
-            inserter.push_str(" AND (");
-            for condition in &self.conditions {
-                condition.build_sql(inserter);
-            }
-            inserter.push_str("))");
+            delcat!(inserter, " AND (" self.conditions.iter().plain() "))");
         }
     }
 }

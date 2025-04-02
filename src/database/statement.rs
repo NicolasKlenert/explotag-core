@@ -1,6 +1,7 @@
 use rusqlite::{types::ToSqlOutput, Connection, Rows, Statement};
 
-mod join;
+pub mod join;
+pub mod plain;
 
 pub trait BuildSQL<'a> {
     fn build_sql(self, inserter: &mut SqlStatement<'a>);
@@ -14,7 +15,13 @@ impl<'a> BuildSQL<'a> for String {
 
 impl<'a> BuildSQL<'a> for &str {
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        inserter.push_str(&self);
+        inserter.push_str(self);
+    }
+}
+
+impl<'a> BuildSQL<'a> for char {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+        inserter.push_char(self);
     }
 }
 
@@ -66,6 +73,11 @@ impl<'a> SqlStatement<'a> {
     pub fn push_char(&mut self, ch: char) {
         self.sql.push(ch);
     }
+    pub fn clear(&mut self) {
+        self.sql.clear();
+        self.params.clear();
+    }
+
     pub fn push<const N: usize>(&mut self, sql: &str, params: [ToSqlOutput<'a>; N]) {
         self.sql.push_str(sql);
         for param in params {
@@ -153,5 +165,13 @@ mod tests {
         delcat!(reference, "test1" "test2" "test3");
         reference.push_str("test4");
         assert_eq!(text, "test1test2test3test4");
+
+        text.clear();
+        delcat!(&mut text,
+            "word1"
+            "word2"
+            "word3"
+        );
+        assert_eq!(text, "word1word2word3");
     }
 }
