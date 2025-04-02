@@ -11,6 +11,7 @@ use super::{parser::ParseError, statement::SqlStatement};
 /**
  * Set of columns. We do not use const generics, as traits are not yet able to have them.
  */
+#[derive(PartialEq, Eq)]
 pub struct ColumnSet<T> {
     set: u8,
     phantom: PhantomData<T>,
@@ -77,7 +78,7 @@ where
     }
 
     pub fn iter(&self) -> ColumnIterator<T> {
-        ColumnIterator::new(self)
+        self.into_iter()
     }
 
     pub fn param<V>(self, value: &V) -> ParamSet<V>
@@ -87,19 +88,40 @@ where
         ParamSet::new(self, value)
     }
 
-    pub fn sql(mut self, inserter: &mut SqlStatement<'_>) {
-        // #[allow(clippy::comparison_chain)]
-        // if self.len() == 1 {
-        //     inserter.insert_text(self.next().unwrap().name());
-        // } else if self.len() > 1 {
-        //     inserter.insert_char('(');
-        //     inserter.insert_text(self.next().unwrap().name());
-        //     for column in self {
-        //         inserter.insert_char(',');
-        //         inserter.insert_text(column.name());
-        //     }
-        //     inserter.insert_char(')');
-        // }
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        self.into_iter().map(|column| column.name())
+    }
+}
+
+impl<T> Clone for ColumnSet<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for ColumnSet<T> {}
+
+impl<T> IntoIterator for ColumnSet<T>
+where
+    T: SqlColumn,
+{
+    type Item = <ColumnIterator<T> as Iterator>::Item;
+    type IntoIter = ColumnIterator<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        ColumnIterator::new(self)
+    }
+}
+
+impl<T> IntoIterator for &ColumnSet<T>
+where
+    T: SqlColumn,
+{
+    type Item = <ColumnIterator<T> as Iterator>::Item;
+    type IntoIter = ColumnIterator<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        ColumnIterator::new(*self)
     }
 }
 
@@ -196,7 +218,7 @@ pub struct ColumnIterator<T> {
 }
 
 impl<T: SqlColumn> ColumnIterator<T> {
-    pub fn new(set: &ColumnSet<T>) -> Self {
+    pub fn new(set: ColumnSet<T>) -> Self {
         Self {
             set: set.set,
             counter: 0,

@@ -30,15 +30,12 @@ impl TagQuery {
 
 impl<'a> BuildSQL<'a> for &'a TagQuery {
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        delcat!(inserter, "SELECT 1 FROM " self.payload.discriminant().tablename() " t2 WHERE t2.fileid = ? AND t2.tagid = ?");
-        inserter.push_param(self.file.to_sql().expect("SQL Conversion failed"));
-        inserter.push_param(self.tag.to_sql().expect("SQL Conversion failed"));
+        delcat!(inserter; "SELECT 1 FROM ", self.payload.discriminant().tablename(),
+            " t2 WHERE t2.fileid = ", self.file.to_sql().expect("SQL Conversion failed"),
+            " AND t2.tagid = ", self.tag.to_sql().expect("SQL Conversion failed"));
         if matches!(self.payload, Payload::None(_)) {
             return;
         }
-        inserter.push_str(" AND ");
-        self.payload.discriminant().build_sql_columns(inserter);
-        self.relation.build_sql(inserter);
-        self.payload.build_sql(inserter);
+        delcat!(inserter; " AND ", self.payload.columns(), &self.relation, &self.payload);
     }
 }

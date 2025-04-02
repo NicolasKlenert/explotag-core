@@ -1,7 +1,7 @@
 use rusqlite::{types::ToSqlOutput, Connection, Rows, Statement};
 
 pub mod join;
-pub mod plain;
+pub mod stack;
 
 pub trait BuildSQL<'a> {
     fn build_sql(self, inserter: &mut SqlStatement<'a>);
@@ -36,7 +36,7 @@ impl<'a> BuildSQL<'a> for ToSqlOutput<'a> {
  * Push all string to the first element.
  */
 macro_rules! delcat {
-    ($input:expr, $($element:expr)*) => {{
+    ($input:expr; $($element:expr),*) => {{
         // let mut required = 0;
         // $(
         //     required += $element.len();
@@ -162,14 +162,14 @@ mod tests {
     fn delcat() {
         let mut text = SqlStatement::new();
         let reference = &mut text;
-        delcat!(reference, "test1" "test2" "test3");
+        delcat!(reference; "test1", "test2", "test3");
         reference.push_str("test4");
         assert_eq!(text, "test1test2test3test4");
 
         text.clear();
-        delcat!(&mut text,
-            "word1"
-            "word2"
+        delcat!(&mut text;
+            "word1",
+            "word2",
             "word3"
         );
         assert_eq!(text, "word1word2word3");

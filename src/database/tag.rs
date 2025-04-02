@@ -18,7 +18,11 @@ use score::Score;
 use serde_json::map::Iter;
 use time::Time;
 
-use super::{column::ToSqlInsertionParam, statement::BuildSQL, SqlColumnInformation};
+use super::{
+    column::ToSqlInsertionParam,
+    statement::{join::JoinExt, BuildSQL},
+    SqlColumnInformation,
+};
 use super::{parser::ParseError, statement::SqlStatement};
 
 pub mod date;
@@ -129,14 +133,8 @@ impl PayloadType {
         }
     }
 
-    pub fn build_sql_columns<'a>(&self, inserter: &mut SqlStatement<'a>) {
-        match self {
-            PayloadType::None => NoPayload::columns().sql(inserter),
-            PayloadType::Date => Date::columns().sql(inserter),
-            // PayloadType::None => NoPayload::build_sql_columns(EnumSet::all(), inserter),
-            // PayloadType::Date => Date::build_sql_columns(EnumSet::all(), inserter),
-            _ => todo!(),
-        }
+    pub fn columns(&self) -> PayloadTypeColumns {
+        PayloadTypeColumns(*self)
     }
 
     // TODO: we might not need the extra question about blob.is_empty
@@ -157,6 +155,18 @@ impl PayloadType {
     }
 }
 
+pub struct PayloadTypeColumns(PayloadType);
+
+impl<'a> BuildSQL<'a> for PayloadTypeColumns {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+        match self.0 {
+            PayloadType::None => NoPayload::columns().names().join(", ").build_sql(inserter),
+            PayloadType::Date => Date::columns().names().join(", ").build_sql(inserter),
+            _ => todo!(),
+        }
+    }
+}
+
 impl Payload {
     // DERIVE: could be implemented by strum::EnumDiscriminant (for example)
     pub fn discriminant(&self) -> PayloadType {
@@ -167,6 +177,10 @@ impl Payload {
             Payload::Time(_) => PayloadType::Time,
             Payload::DateTime(_) => PayloadType::DateTime,
         }
+    }
+
+    pub fn columns(&self) -> PayloadTypeColumns {
+        self.discriminant().columns()
     }
 
     pub fn from_blob(payload_type: PayloadType, blob: &[u8]) -> Result<Self, TagError> {
