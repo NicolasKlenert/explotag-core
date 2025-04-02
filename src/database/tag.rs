@@ -20,6 +20,7 @@ use time::Time;
 
 use super::{
     column::ToSqlInsertionParam,
+    parser::insert,
     statement::{join::JoinExt, BuildSQL},
     SqlColumnInformation,
 };
@@ -159,11 +160,13 @@ pub struct PayloadTypeColumns(PayloadType);
 
 impl<'a> BuildSQL<'a> for PayloadTypeColumns {
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+        inserter.push_char('(');
         match self.0 {
             PayloadType::None => NoPayload::columns().names().join(", ").build_sql(inserter),
             PayloadType::Date => Date::columns().names().join(", ").build_sql(inserter),
             _ => todo!(),
         }
+        inserter.push_char(')');
     }
 }
 
@@ -206,13 +209,23 @@ impl Payload {
     // }
 }
 
-impl<'a> BuildSQL<'a> for &Payload {
+impl<'a> BuildSQL<'a> for &'a Payload {
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+        inserter.push_char('(');
         match self {
-            // Payload::None(nopayload) => NoPayload::columns().param(nopayload).sql(inserter),
-            // Payload::Date(date) => Date::columns().param(date).sql(inserter),
+            Payload::None(nopayload) => NoPayload::columns()
+                .param(nopayload)
+                .iter()
+                .join(", ")
+                .build_sql(inserter),
+            Payload::Date(date) => Date::columns()
+                .param(date)
+                .iter()
+                .join(", ")
+                .build_sql(inserter),
             _ => todo!(),
         }
+        inserter.push_char(')');
     }
 }
 

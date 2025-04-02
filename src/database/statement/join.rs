@@ -11,11 +11,11 @@ where
     I::Item: BuildSQL<'a>,
 {
     fn build_sql(self, inserter: &mut super::SqlStatement<'a>) {
-        let mut first = false;
+        let mut first = true;
         for item in self.iter {
             if first {
                 item.build_sql(inserter);
-                first = true;
+                first = false;
             } else {
                 self.join.build_sql(inserter);
                 item.build_sql(inserter);

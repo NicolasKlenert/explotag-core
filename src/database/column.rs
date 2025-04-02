@@ -319,22 +319,6 @@ impl<'v, V: ToSqlInsertionParam> ParamSet<'v, V> {
             value: self.value,
         }
     }
-
-    pub fn sql(mut self, inserter: &mut SqlStatement<'v>) {
-        // inserter.insert_char(' ');
-        // #[allow(clippy::comparison_chain)]
-        // if self.len() == 1 {
-        //     inserter.insert_one("?", self.next().unwrap());
-        // } else if self.len() > 1 {
-        //     inserter.insert_char('(');
-        //     inserter.insert_one("?", self.next().unwrap());
-        //     for v in self {
-        //         inserter.insert_one(",?", v);
-        //     }
-        //     inserter.insert_char(')');
-        // }
-        todo!()
-    }
 }
 
 pub struct ParamIterator<'v, V>
