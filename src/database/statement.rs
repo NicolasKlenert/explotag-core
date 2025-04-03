@@ -50,10 +50,24 @@ macro_rules! delcat {
             BuildSQL::build_sql($element, $input);
         )*
     }};
+    ($($element:expr),*) => {{
+        let mut stmt = SqlStatement::new();
+        $(
+            BuildSQL::build_sql($element, &mut stmt);
+        )*
+        stmt
+    }};
 }
 
 pub(crate) use delcat;
 
+/**
+ * Object to create a statement with params. Rusqlite allows only to insert parameters after creating the sql string.
+ * However less bugs are created when parameters and sql string are not separated.
+ * This SqlStatement does not separate these two instances.
+ *
+ * PERF: We might want to increase performance by caching the sql and such only acting on the parameters. A smart hook might be useful.
+ */
 #[derive(Debug, Default)]
 pub struct SqlStatement<'a> {
     sql: String,
@@ -97,7 +111,8 @@ impl<'a> SqlStatement<'a> {
      * Prepare the statement buffered.
      *
      * As Statement has a reference to Connection and Rows has a reference to Statement, we are not yet able to put the stmt() and rows() method together.
-     * It might be possible to combine both into one object (statement and rows). For now we keep it like that.
+     * It might be possible to combine both into one object (statement and rows), but this is probably unsafe territory.
+     * Another Idea would be to never return the statement, but to keep it inside this object.
      */
     pub fn stmt<'b>(&self, conn: &'b Connection) -> Result<Statement<'b>, rusqlite::Error> {
         conn.prepare(&self.sql)

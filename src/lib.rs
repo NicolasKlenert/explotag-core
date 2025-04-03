@@ -6,7 +6,6 @@ mod list;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {}
 
-#[macro_export]
 macro_rules! test_file {
     ($fname:expr) => {
         &PathBuf::from(concat!(
@@ -16,6 +15,7 @@ macro_rules! test_file {
         ))
     };
 }
+pub(crate) use test_file;
 
 // open the database
 thread_local! {

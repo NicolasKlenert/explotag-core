@@ -1,5 +1,5 @@
 use crate::database::{
-    column::{ColumnSet, SqlColumn, ToSqlInsertionParam},
+    column::{ColumnSet, CreateSet, SqlColumn, ToSqlInsertionParam},
     parser::ParseError,
     SqlColumnAffinity, SqlColumnInformation,
 };
@@ -199,6 +199,15 @@ impl ToSqlInsertionParam for Date {
 
     fn parse_with_mask(text: &str, mask: &ColumnSet<Self::Datapoint>) -> Option<Self> {
         todo!()
+    }
+
+    fn create(data: CreateSet<'_, Self::Datapoint>) -> Result<Self, ParseError> {
+        let year = data
+            .get(DateData::Year)?
+            .ok_or(ParseError::InvalidPayload)?;
+        let month = data.get(DateData::Month)?;
+        let day = data.get(DateData::Day)?;
+        Date::new_optional(year, month, day).ok_or(ParseError::InvalidPayload)
     }
 
     // fn create(mut iter: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {

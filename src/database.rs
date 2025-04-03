@@ -20,11 +20,11 @@ use column::{SqlColumn, ToSqlInsertionParam};
 use file::{FileHash, FileId};
 use parser::{insert::InsertionParser, ParseError};
 use query::{tag::TagQuery, Query};
-use statement::{BuildSQL, SqlStatement};
+use statement::{delcat, join::JoinExt, BuildSQL, SqlStatement};
 use tag::{date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, Tag, TagId};
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, ToSql};
 
 /**
  * This is different to SqlType, as null can not be an affinity
@@ -407,7 +407,18 @@ impl Database {
     }
 
     fn get_all_tags_generic<T: ToSqlInsertionParam>(&self, file: FileId, tags: &mut Vec<Tag>) {
-        // let sql = delcat!("SELECT {} from {} WHERE fileid=?1", T::columns(), T::TABLE);
+        let sql = delcat!(
+            "SELECT (tagid, ",
+            T::columns().names().join(", "),
+            ") from ",
+            T::TABLE,
+            " WHERE fileid=",
+            file.to_sql().unwrap()
+        );
+        let mut stmt = sql.stmt(&self.conn).unwrap();
+        let rows = sql.rows(&mut stmt).unwrap();
+        // let mapped = rows.map(|row| row.get)
+        //TODO: we assume that each payload can be created by giving them a reference to the row...
         todo!()
     }
 

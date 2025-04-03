@@ -1,5 +1,5 @@
 use crate::database::{
-    column::{ColumnSet, SqlColumn, ToSqlInsertionParam},
+    column::{ColumnSet, CreateSet, SqlColumn, ToSqlInsertionParam},
     parser::ParseError,
 };
 
@@ -72,6 +72,14 @@ impl ToSqlInsertionParam for NoPayload {
 
     fn parse_with_mask(text: &str, _: &ColumnSet<Self::Datapoint>) -> Option<Self> {
         todo!()
+    }
+
+    fn create(data: CreateSet<'_, Self::Datapoint>) -> Result<Self, ParseError> {
+        if data.columns().is_empty() {
+            Ok(Self::new())
+        } else {
+            Err(ParseError::InvalidPayload)
+        }
     }
 
     // fn create(_: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {
