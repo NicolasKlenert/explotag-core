@@ -74,11 +74,11 @@ impl ToSqlInsertionParam for NoPayload {
         todo!()
     }
 
-    fn create(data: CreateSet<'_, Self::Datapoint>) -> Result<Self, ParseError> {
-        if data.columns().is_empty() {
-            Ok(Self::new())
+    fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self> {
+        if data.is_empty() {
+            Some(Self::new())
         } else {
-            Err(ParseError::InvalidPayload)
+            None
         }
     }
 

@@ -1,38 +1,44 @@
+use std::marker::PhantomData;
+
 use rusqlite::types::FromSql;
 
-use crate::database::parser::ParseError;
-
-use super::{ColumnSet, SqlColumn};
+use super::SqlColumn;
 
 pub struct CreateSet<'r, T>
 where
     T: SqlColumn,
 {
-    set: ColumnSet<T>,
     row: &'r rusqlite::Row<'r>,
+    phantom: PhantomData<T>,
 }
 
 impl<'r, T> CreateSet<'r, T>
 where
     T: SqlColumn,
 {
-    pub fn new(set: ColumnSet<T>, row: &'r rusqlite::Row) -> Self {
-        Self { set, row }
+    pub fn new(row: &'r rusqlite::Row) -> Self {
+        Self {
+            row,
+            phantom: PhantomData {},
+        }
     }
 
-    pub fn get<S: FromSql>(&self, column: T) -> Result<Option<S>, ParseError> {
-        let res = match self.row.get_ref(column.name()).ok() {
-            Some(val) => val,
-            None => return Ok(None),
-        };
-        Ok(Some(
-            S::column_result(res).map_err(|_| ParseError::InvalidPayload)?,
-        ))
+    pub fn get<S: FromSql>(&self, column: T) -> Option<S> {
+        let res = self.row.get_ref(column.name()).ok()?;
+        S::column_result(res).ok()
     }
 
-    pub fn columns(&self) -> &ColumnSet<T> {
-        &self.set
+    pub fn size(&self) -> usize {
+        T::SIZE
     }
+
+    pub fn is_empty(&self) -> bool {
+        T::SIZE == 0
+    }
+
+    // pub fn columns(&self) -> &ColumnSet<T> {
+    //     &self.set
+    // }
 }
 
 // impl<'r, T> CreateIterator<'r, T>

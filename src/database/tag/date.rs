@@ -201,13 +201,11 @@ impl ToSqlInsertionParam for Date {
         todo!()
     }
 
-    fn create(data: CreateSet<'_, Self::Datapoint>) -> Result<Self, ParseError> {
-        let year = data
-            .get(DateData::Year)?
-            .ok_or(ParseError::InvalidPayload)?;
+    fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self> {
+        let year = data.get(DateData::Year)?;
         let month = data.get(DateData::Month)?;
         let day = data.get(DateData::Day)?;
-        Date::new_optional(year, month, day).ok_or(ParseError::InvalidPayload)
+        Date::new_optional(year, month, day)
     }
 
     // fn create(mut iter: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {

@@ -16,7 +16,7 @@ use std::{
     str::FromStr,
 };
 
-use column::{SqlColumn, ToSqlInsertionParam};
+use column::{CreateSet, SqlColumn, ToSqlInsertionParam};
 use file::{FileHash, FileId};
 use parser::{insert::InsertionParser, ParseError};
 use query::{tag::TagQuery, Query};
@@ -24,7 +24,7 @@ use statement::{delcat, join::JoinExt, BuildSQL, SqlStatement};
 use tag::{date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, Tag, TagId};
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
-use rusqlite::{Connection, OptionalExtension, ToSql};
+use rusqlite::{fallible_iterator::FallibleIterator, Connection, OptionalExtension, ToSql};
 
 /**
  * This is different to SqlType, as null can not be an affinity
@@ -406,7 +406,10 @@ impl Database {
         tags
     }
 
-    fn get_all_tags_generic<T: ToSqlInsertionParam>(&self, file: FileId, tags: &mut Vec<Tag>) {
+    fn get_all_tags_generic<T>(&self, file: FileId, tags: &mut Vec<Tag>)
+    where
+        T: ToSqlInsertionParam + Into<Payload>,
+    {
         let sql = delcat!(
             "SELECT (tagid, ",
             T::columns().names().join(", "),
@@ -416,10 +419,17 @@ impl Database {
             file.to_sql().unwrap()
         );
         let mut stmt = sql.stmt(&self.conn).unwrap();
-        let rows = sql.rows(&mut stmt).unwrap();
-        // let mapped = rows.map(|row| row.get)
-        //TODO: we assume that each payload can be created by giving them a reference to the row...
-        todo!()
+        let results = sql
+            .rows(&mut stmt)
+            .unwrap()
+            .map(|row| {
+                let object = T::create(CreateSet::new(row)).ok_or(rusqlite::Error::InvalidQuery)?;
+                let tagid: TagId = row.get_ref_unwrap("tagid").into();
+                Ok(Tag::new(tagid, object.into()))
+            })
+            .iterator()
+            .flat_map(Result::ok);
+        tags.extend(results);
     }
 
     fn repeat_vars(count: usize) -> String {

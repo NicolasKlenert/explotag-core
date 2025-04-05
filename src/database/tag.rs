@@ -42,6 +42,13 @@ pub struct Tag {
 }
 
 impl Tag {
+    pub fn new(tagid: TagId, payload: Payload) -> Self {
+        Self {
+            tag: tagid,
+            payload,
+        }
+    }
+
     pub fn name<T: TagManager>(self, tm: &T) -> NamedTag {
         NamedTag {
             tag: tm.get_name(self.tag),
@@ -109,6 +116,22 @@ pub enum PayloadType {
     Date,
     Time,
     DateTime,
+}
+
+impl From<NoPayload> for Payload {
+    fn from(value: NoPayload) -> Self {
+        Payload::None(value)
+    }
+}
+impl From<Score> for Payload {
+    fn from(value: Score) -> Self {
+        Payload::Score(value)
+    }
+}
+impl From<Date> for Payload {
+    fn from(value: Date) -> Self {
+        Payload::Date(value)
+    }
 }
 
 impl PayloadType {
@@ -342,6 +365,12 @@ impl FromSql for TagId {
     fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
         let id = i64::column_result(value)?;
         Ok(TagId { id })
+    }
+}
+
+impl From<ValueRef<'_>> for TagId {
+    fn from(value: ValueRef<'_>) -> Self {
+        FromSql::column_result(value).expect("Always works")
     }
 }
 

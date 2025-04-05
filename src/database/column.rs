@@ -87,7 +87,7 @@ where
      * However at tome point, when associated const generics are allowed, disregard the iterator
      * and use fn create(data: [ValueRef<'_>; Self::Datapoint::SIZE])
      */
-    fn create(data: CreateSet<'_, Self::Datapoint>) -> Result<Self, ParseError>;
+    fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self>;
 
     fn columns() -> ColumnSet<Self::Datapoint> {
         ColumnSet::<Self::Datapoint>::all()
