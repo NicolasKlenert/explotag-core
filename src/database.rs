@@ -313,7 +313,7 @@ impl Database {
             T::TABLE,
             vars
         );
-        if T::columns().len() == 0 {
+        if T::columns().is_empty() {
             sql.push_str(" NOTHING");
         } else {
             sql.push_str(" UPDATE SET");
@@ -410,14 +410,23 @@ impl Database {
     where
         T: ToSqlInsertionParam + Into<Payload>,
     {
-        let sql = delcat!(
-            "SELECT (tagid, ",
-            T::columns().names().join(", "),
-            ") from ",
-            T::TABLE,
-            " WHERE fileid=",
-            file.to_sql().unwrap()
-        );
+        let sql = match T::columns().is_empty() {
+            true => delcat!(
+                "SELECT tagid from ",
+                T::TABLE,
+                " WHERE fileid=",
+                file.to_sql().unwrap()
+            ),
+            false => delcat!(
+                "SELECT tagid, ",
+                T::columns().names().join(", "),
+                " from ",
+                T::TABLE,
+                " WHERE fileid=",
+                file.to_sql().unwrap()
+            ),
+        };
+        println!("{:?}", sql);
         let mut stmt = sql.stmt(&self.conn).unwrap();
         let results = sql
             .rows(&mut stmt)
