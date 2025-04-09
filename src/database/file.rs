@@ -8,8 +8,40 @@ use rusqlite::{
 use xxhash_rust::xxh3::Xxh3;
 
 #[derive(Debug, Copy, Clone)]
+pub struct FileModified {
+    // seconds since unix_epoch
+    duration: u64,
+}
+
+impl FileModified {
+    pub fn from_metadata(data: &std::fs::Metadata) -> Self {
+        let seconds = data
+            .modified()
+            .expect("no modified timestamp")
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("unix epoch is always in the past")
+            .as_secs();
+        Self { duration: seconds }
+    }
+
+    pub fn from_file(file: &File) -> Self {
+        Self::from_metadata(&file.metadata().expect("no metadata present"))
+    }
+
+    pub fn from_path(path: &Path) -> Self {
+        Self::from_metadata(&std::fs::metadata(path).expect("no metadata present"))
+    }
+}
+
+impl ToSql for FileModified {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        self.duration.to_sql()
+    }
+}
+
+#[derive(Debug, Copy, Clone)]
 pub struct FileHash {
-    hash: u128,
+    hash: [u8; 16],
 }
 
 impl FileHash {
@@ -29,65 +61,36 @@ impl FileHash {
             hasher.update(&buffer[..n]);
         }
         Ok(FileHash {
-            hash: hasher.digest128(),
+            hash: hasher.digest128().to_be_bytes(),
         })
     }
 
     pub fn from_raw(val: u128) -> Self {
-        FileHash { hash: val }
+        FileHash {
+            hash: val.to_be_bytes(),
+        }
     }
 
     pub fn from_str(text: &str) -> Self {
         let mut hasher = Xxh3::new();
         hasher.update(text.as_bytes());
         FileHash {
-            hash: hasher.digest128(),
+            hash: hasher.digest128().to_be_bytes(),
         }
     }
 }
 
 impl FromSql for FileHash {
     fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
-        let bytes = <[u8; 16]>::column_result(value)?;
         Ok(FileHash {
-            hash: u128::from_be_bytes(bytes),
+            hash: <[u8; 16]>::column_result(value)?,
         })
-    }
-}
-
-impl From<FileHash> for rusqlite::types::Value {
-    fn from(value: FileHash) -> Self {
-        Self::Blob(value.hash.to_be_bytes().to_vec())
-    }
-}
-
-impl From<&FileHash> for rusqlite::types::Value {
-    fn from(value: &FileHash) -> Self {
-        Self::Blob(value.hash.to_be_bytes().to_vec())
-    }
-}
-
-// impl From<&FileHash> for rusqlite::types::ValueRef<'_> {
-//     fn from(value: &FileHash) -> Self {
-//         Self::Blob(&value.hash.to_be_bytes().to_vec())
-//     }
-// }
-
-impl From<FileHash> for ToSqlOutput<'_> {
-    fn from(value: FileHash) -> Self {
-        ToSqlOutput::Owned(value.into())
-    }
-}
-
-impl From<&FileHash> for ToSqlOutput<'_> {
-    fn from(value: &FileHash) -> Self {
-        ToSqlOutput::Owned(value.into())
     }
 }
 
 impl ToSql for FileHash {
     fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self))
+        self.hash.to_sql()
     }
 }
 
