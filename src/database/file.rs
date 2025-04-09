@@ -28,8 +28,12 @@ impl FileModified {
         Self::from_metadata(&file.metadata().expect("no metadata present"))
     }
 
-    pub fn from_path(path: &Path) -> Self {
-        Self::from_metadata(&std::fs::metadata(path).expect("no metadata present"))
+    pub fn from_path(path: &Path) -> std::io::Result<Self> {
+        Ok(Self::from_metadata(&std::fs::metadata(path)?))
+    }
+
+    pub fn from_unix_seconds(seconds: u64) -> Self {
+        Self { duration: seconds }
     }
 }
 

@@ -14,10 +14,11 @@ use std::{
     io::BufRead,
     path::{Path, PathBuf},
     str::FromStr,
+    time::SystemTime,
 };
 
 use column::{CreateSet, SqlColumn, ToSqlInsertionParam};
-use file::{FileHash, FileId};
+use file::{FileHash, FileId, FileModified};
 use parser::{insert::InsertionParser, ParseError};
 use query::{tag::TagQuery, Query};
 use statement::{delcat, join::JoinExt, BuildSQL, SqlStatement};
@@ -179,13 +180,14 @@ impl Database {
 
     pub fn add_filepath(&self, path: &Path) -> std::io::Result<FileId> {
         let filehash = FileHash::from_path(path)?;
+        let modified = FileModified::from_path(path)?;
         let path_str = path.to_str().unwrap();
         // insert file if it does not exist yet
         let fileid = self
             .get_fileid(filehash)
             .unwrap_or_else(|| self.insert_fileid(filehash));
         // insert path if it does not exist yet
-        self.insert_path(fileid, path_str);
+        self.insert_path(fileid, path_str, modified);
         Ok(fileid)
     }
 
@@ -206,9 +208,13 @@ impl Database {
                 Ok(fileid)
             }
         } else {
-            // move/copy the file if possible
+            // create a new file
             let fileid = self.insert_fileid(filehash);
-            self.insert_path(fileid, path.to_string_lossy());
+            self.insert_path(
+                fileid,
+                path.to_string_lossy(),
+                FileModified::from_path(path)?,
+            );
             Ok(fileid)
         }
     }
@@ -479,11 +485,11 @@ impl Database {
     }
 
     /** Upsert fileid given unique path */
-    fn insert_path<P: AsRef<str>>(&self, id: FileId, path: P) {
+    fn insert_path<P: AsRef<str>>(&self, id: FileId, path: P, modified: FileModified) {
         self.conn
-            .prepare("INSERT INTO filepath (fileid, path) VALUES (?1,?2) ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid")
+            .prepare("INSERT INTO filepath (fileid, path, modified) VALUES (?1,?2, ?3) ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid, modified = ?3")
             .unwrap()
-            .insert((id, path.as_ref()))
+            .insert((id, path.as_ref(), modified))
             .expect("Error in insert_path");
     }
 
@@ -498,6 +504,7 @@ impl Database {
     }
 
     fn initialize(&self) -> Result<(), Box<dyn Error>> {
+        // hash (because it is a blob) should always be at the end of the table for performance reasons
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS file (
                 id    INTEGER PRIMARY KEY,
@@ -528,6 +535,7 @@ impl Database {
             "CREATE TABLE IF NOT EXISTS filepath (
                 fileid      INTEGER NOT NULL,
                 path        TEXT UNIQUE,
+                modified    INTEGER NOT NULL,
                 FOREIGN KEY (fileid) REFERENCES file (id)
             )",
             (),
@@ -723,7 +731,7 @@ mod tests {
             "Tmp/test5.jpg",
         ];
         for (index, &file) in created.iter().enumerate() {
-            db.insert_path(file, paths[index]);
+            db.insert_path(file, paths[index], FileModified::from_unix_seconds(1234567));
         }
         let dir = "tmp";
         let expected = created
