@@ -26,6 +26,7 @@ use tag::{date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
 use rusqlite::{fallible_iterator::FallibleIterator, Connection, OptionalExtension, ToSql};
+use time::error::Parse;
 
 /**
  * This is different to SqlType, as null can not be an affinity
@@ -386,15 +387,28 @@ impl Database {
      * Give all files in the given directory all tags given by insert.
      */
     pub fn insert(&self, dir: &str, insert: &str) -> Result<(), ParseError> {
-        let insert = InsertionParser::parse(self, insert)?;
+        let mut insert = InsertionParser::parse(insert)?
+            .into_iter()
+            .map(|tagname| tagname.resolve(self))
+            .flat_map(Result::ok);
+
         // TODO: this might be a problem, as paths can change over time, the path might not map correctly to the filehash...
+        // Instead we want a get_fileid_or_create_from_path function!
         let fileids = self.get_fileids_from_path(dir);
         for fileid in fileids {
-            for data in &insert {
-                self.add_tag(fileid, data.tag, &data.payload);
+            for tag in &mut insert {
+                if let Some(payload) = tag.payload() {
+                    self.add_tag(fileid, tag.id(), payload);
+                } else {
+                    self.remove_tag(fileid, tag.id());
+                }
             }
         }
         Ok(())
+    }
+
+    pub fn remove_tag(&self, fileid: FileId, tagid: TagId) {
+        todo!()
     }
 
     pub fn get_tags_of_file(&self, file: &Path) -> Option<Vec<Tag>> {
@@ -602,6 +616,12 @@ impl TagManager for Database {
     }
     fn get_name(&self, id: TagId) -> String {
         self.get_name(id)
+    }
+    fn create(&self, name: &str, payload_type: PayloadType) -> TagId {
+        self.create_tag(name, payload_type)
+    }
+    fn delete(&self, id: TagId) {
+        todo!()
     }
 }
 

@@ -337,6 +337,14 @@ mod tests {
         fn get_name(&self, _: TagId) -> String {
             unreachable!()
         }
+
+        fn create(&self, _: &str, _: PayloadType) -> TagId {
+            unreachable!()
+        }
+
+        fn delete(&self, _: TagId) {
+            unreachable!()
+        }
     }
 
     #[test]
