@@ -1,15 +1,54 @@
-use std::str::FromStr;
-
 use smartstring::alias::String;
 
 use super::{ascii::seeker::AsciiSeeker, ascii::Ascii};
 
+pub fn as_ident(source: &str) -> String {
+    let mut ident = String::new();
+    let mut seeker = AsciiSeeker::new(source);
+    while let Some(c) = seeker.current() {
+        if c == Ascii::QuotationMark {
+            ident.push_str(seeker.consume());
+            seeker.discard();
+        } else if c == Ascii::ReverseSolidus {
+            ident.push_str(seeker.consume());
+            seeker.discard();
+            seeker.next();
+        } else {
+            seeker.next();
+        }
+    }
+    ident.push_str(seeker.consume());
+    ident
+}
+
+pub trait TokenizeStringExtTrait {
+    fn tokenize(self) -> TokenizedString;
+}
+
+impl TokenizeStringExtTrait for String {
+    fn tokenize(self) -> TokenizedString {
+        Lexer::parse(self)
+    }
+}
+
 /**
- * The Lexer parses the input into tokens, the tokens are hereby simple identifiers/numbers/keywords for which we don't need any database context.
- * Basically the lexer checks syntax but not the logix of the query!
+ * The Lexer parses the input into tokens, the tokens are hereby simple identifiers/numbers/keywords.
  *
+ * Tokenizing a (valid utf8) string never fails!
  */
 pub struct Lexer {}
+
+pub struct TokenizedString {
+    source: String,
+    tokens: Vec<Token>,
+    ranges: Vec<(usize, usize)>,
+}
+
+impl TokenizedString {
+    pub fn tokens(&self) -> &Vec<Token> {
+        &self.tokens
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Token {
@@ -35,19 +74,41 @@ pub enum Token {
 }
 
 impl Lexer {
-    pub fn parse(text: &str) -> Vec<Token> {
-        let mut vec = Vec::new();
-        let mut seeker = AsciiSeeker::new(text);
+    pub fn parse(text: String) -> TokenizedString {
+        let mut tokens = Vec::new();
+        let mut ranges = Vec::new();
+
+        let mut seeker = AsciiSeeker::new(&text);
         while let Some(token) = Self::next_token(&mut seeker) {
-            vec.push(token);
+            tokens.push(token);
+            ranges.push(seeker.collect());
         }
-        vec
+
+        TokenizedString {
+            source: text,
+            tokens,
+            ranges,
+        }
+    }
+
+    pub fn parse_str(text: &str) -> Vec<Token> {
+        let mut tokens = Vec::new();
+
+        let mut seeker = AsciiSeeker::new(&text);
+        while let Some(token) = Self::next_token(&mut seeker) {
+            tokens.push(token);
+            seeker.collect();
+        }
+
+        tokens
     }
 
     /**
      *  Get the next Token.
      *
-     *  Chars in the first march statement are not allowed for identifiers as the first char in the word!
+     *  At the end, all chars creating the token should be traversed and the current head of the reader should be the NEXT token.
+     *
+     *  Chars in the first match statement are not allowed for identifiers as the first char in the word!
      *  The method Lexer::ident_chars shows which chars are allowed in the middle of the identifier!
      */
     fn next_token(seeker: &mut AsciiSeeker) -> Option<Token> {
@@ -67,62 +128,47 @@ impl Lexer {
             | Ascii::Digit7
             | Ascii::Digit8
             | Ascii::Digit9 => Self::read_numeral(seeker),
-            Ascii::Colon => {
-                seeker.discard();
-                Token::Colon
-            }
-            Ascii::LeftParenthesis => {
-                seeker.discard();
-                Token::BracketOpen
-            }
-            Ascii::RightParenthesis => {
-                seeker.discard();
-                Token::BracketClose
-            }
-            Ascii::HyphenMinus => {
-                seeker.discard();
-                Token::ExistNot
-            }
+            Ascii::Colon => Self::advance(seeker, Token::Colon),
+            Ascii::LeftParenthesis => Self::advance(seeker, Token::BracketOpen),
+            Ascii::RightParenthesis => Self::advance(seeker, Token::BracketClose),
+            Ascii::HyphenMinus => Self::advance(seeker, Token::ExistNot),
             Ascii::ExclamationMark => {
-                seeker.discard();
-                if seeker.discard_if(Ascii::EqualsSign) {
-                    Token::NotEqual
+                if Some(Ascii::EqualsSign) == seeker.next() {
+                    Self::advance(seeker, Token::NotEqual)
                 } else {
                     Token::Not
                 }
             }
-            Ascii::Ampersand => {
-                seeker.discard();
-                Token::And
-            }
-            Ascii::VerticalLine => {
-                seeker.discard();
-                Token::Or
-            }
-            Ascii::EqualsSign => {
-                seeker.discard();
-                Token::Equal
-            }
+            Ascii::Ampersand => Self::advance(seeker, Token::And),
+            Ascii::VerticalLine => Self::advance(seeker, Token::Or),
+            Ascii::EqualsSign => Self::advance(seeker, Token::Equal),
             Ascii::LessThanSign => {
-                seeker.discard();
-                if seeker.discard_if(Ascii::EqualsSign) {
-                    Token::LessOrEqual
-                } else if seeker.discard_if(Ascii::GreaterThanSign) {
-                    Token::NotEqual
+                let next = seeker.next();
+                if Some(Ascii::EqualsSign) == next {
+                    Self::advance(seeker, Token::LessOrEqual)
+                } else if Some(Ascii::GreaterThanSign) == next {
+                    Self::advance(seeker, Token::NotEqual)
                 } else {
                     Token::Less
                 }
             }
             Ascii::GreaterThanSign => {
-                seeker.discard();
-                if seeker.discard_if(Ascii::EqualsSign) {
-                    Token::GreaterOrEqual
+                if Some(Ascii::EqualsSign) == seeker.next() {
+                    Self::advance(seeker, Token::GreaterOrEqual)
                 } else {
                     Token::Greater
                 }
             }
             _ => Self::read_ident(seeker),
         })
+    }
+
+    /**
+     * Helper function to advance the seeker. This allows one expression, reducing clutter.
+     */
+    fn advance(seeker: &mut AsciiSeeker, token: Token) -> Token {
+        seeker.next();
+        token
     }
 
     fn read_ident(seeker: &mut AsciiSeeker) -> Token {
@@ -136,28 +182,19 @@ impl Lexer {
             Ascii::Space,
         ];
 
-        let mut ident = String::new();
         let mut inquote = false;
         while let Some(c) = seeker.current() {
             if c == Ascii::QuotationMark {
-                ident.push_str(seeker.consume());
                 inquote = !inquote;
-                seeker.discard();
-                continue;
             } else if c == Ascii::ReverseSolidus {
-                ident.push_str(seeker.consume());
-                seeker.discard();
                 seeker.next();
-                continue;
             } else if !inquote && BREAKPOINTS.contains(&c) {
                 break;
-            } else {
-                seeker.next();
             }
+            seeker.next();
         }
-        ident.push_str(seeker.consume());
         // we now have the identifier in the buffer, check if it is a keyword
-        Lexer::keyword(ident)
+        Lexer::keyword(seeker.ident())
     }
 
     /**
@@ -185,10 +222,7 @@ impl Lexer {
         while seeker.current().is_some_and(|ascii| ascii.is_numeric()) {
             seeker.next();
         }
-        Token::Numerical(
-            // infallible
-            String::from_str(seeker.consume()).unwrap(),
-        )
+        Token::Numerical(String::from(seeker.consume()))
     }
 }
 
@@ -199,7 +233,7 @@ mod tests {
     #[test]
     fn lexer_string_tags() {
         let input = "author:name key:va\\&lue complex:\"This is a test\"";
-        let result = Lexer::parse(input);
+        let result = Lexer::parse_str(input);
         let expected = vec![
             Token::Ident("author:name".into()),
             Token::Ident("key:va&lue".into()),
@@ -211,7 +245,7 @@ mod tests {
     #[test]
     fn lexer_payload_tags() {
         let input = "score=500 & author:me & !favorite";
-        let result = Lexer::parse(input);
+        let result = Lexer::parse_str(input);
         let expected = vec![
             Token::Ident("score".into()),
             Token::Equal,
@@ -228,7 +262,7 @@ mod tests {
     #[test]
     fn lexer_payload_tag() {
         let input = "score=500";
-        let result = Lexer::parse(input);
+        let result = Lexer::parse_str(input);
         let expected = vec![
             Token::Ident("score".into()),
             Token::Equal,

@@ -82,8 +82,9 @@ impl InsertionParser {
     }
 
     pub fn new(query: &str) -> Self {
+        //TODO: use TokenizedString instead of tokens!
         InsertionParser {
-            tokens: Lexer::parse(query),
+            tokens: Lexer::parse_str(query),
             head: 0,
             tags: Vec::new(),
         }

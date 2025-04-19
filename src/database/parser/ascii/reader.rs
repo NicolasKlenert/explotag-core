@@ -13,13 +13,20 @@ impl<'a> AsciiReader<'a> {
         }
     }
 
+    /**
+     * Returns true if the current byte is a starting utf8 byte.
+     */
     fn starting_byte(&self, offset: usize) -> bool {
         offset == self.bytes.len() || self.bytes[offset] & 0b11000000u8 != 0b10000000u8
     }
 
     pub fn current_ascii(&self) -> Option<Ascii> {
-        if self.head < self.bytes.len() {
-            Some(Ascii::from_u8(self.bytes[self.head]).unwrap_or(Ascii::Substitute))
+        self.ascii(self.head)
+    }
+
+    pub fn ascii(&self, offset: usize) -> Option<Ascii> {
+        if offset < self.bytes.len() {
+            Some(Ascii::from_u8(self.bytes[offset]).unwrap_or(Ascii::Substitute))
         } else {
             None
         }
@@ -42,20 +49,10 @@ impl<'a> AsciiReader<'a> {
         Some(Ascii::from_u8(self.bytes[self.head]).unwrap_or(Ascii::Substitute))
     }
 
-    pub fn last_ascii(&mut self) -> Option<Ascii> {
-        loop {
-            self.head -= 1;
-            if self.head == 0 {
-                return None;
-            }
-            if self.starting_byte(self.head) {
-                break;
-            }
-        }
-        Some(Ascii::from_u8(self.bytes[self.head]).unwrap_or(Ascii::Substitute))
-    }
-
-    pub fn offset(&self) -> usize {
+    /**
+     * Returns position of the current ascii
+     */
+    pub fn head(&self) -> usize {
         self.head
     }
 
@@ -78,19 +75,19 @@ impl<'a> AsciiReader<'a> {
         }
     }
 
-    /**
-     * Safety: Given offset must be a valid starting point for utf-8 bytes
-     */
-    pub unsafe fn set_unchecked(&mut self, offset: usize) {
-        self.head = offset;
-    }
+    // /**
+    //  * Safety: Given offset must be a valid starting point for utf-8 bytes
+    //  */
+    // pub unsafe fn set_unchecked(&mut self, offset: usize) {
+    //     self.head = offset;
+    // }
 
-    pub fn set(&mut self, offset: usize) -> bool {
-        if self.head <= self.bytes.len() && self.starting_byte(offset) {
-            self.head = offset;
-            true
-        } else {
-            false
-        }
-    }
+    // pub fn set(&mut self, offset: usize) -> bool {
+    //     if self.head <= self.bytes.len() && self.starting_byte(offset) {
+    //         self.head = offset;
+    //         true
+    //     } else {
+    //         false
+    //     }
+    // }
 }

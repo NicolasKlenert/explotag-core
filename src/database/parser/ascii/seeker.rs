@@ -1,4 +1,7 @@
+use crate::database::parser::lexer::as_ident;
+
 use super::{reader::AsciiReader, Ascii};
+use smartstring::{LazyCompact, SmartString};
 
 /**
  * Struct basically allows to iterator over chars of a string and then later on to return a reference to the substring seeked until last read.
@@ -16,6 +19,9 @@ impl<'a> AsciiSeeker<'a> {
         }
     }
 
+    /**
+     * Advance.
+     */
     pub fn next(&mut self) -> Option<Ascii> {
         self.reader.next_ascii()
     }
@@ -24,27 +30,38 @@ impl<'a> AsciiSeeker<'a> {
         self.reader.current_ascii()
     }
 
+    /**
+     * Advance and update tail.
+     */
+    pub fn discard(&mut self) {
+        self.next();
+        self.tail = self.reader.head();
+    }
+
+    /**
+     * Collect without current char. Update tail.
+     */
+    pub fn collect(&mut self) -> (usize, usize) {
+        let index = self.tail;
+        self.tail = self.reader.head();
+        (index, self.tail)
+    }
+
+    /**
+     * Like collect, but returns the string instead of the range.
+     */
     pub fn consume(&mut self) -> &'a str {
         let index = self.tail;
-        self.tail = self.reader.offset();
+        self.tail = self.reader.head();
         // tail is always given by offset
         self.reader.slice(index).unwrap()
     }
 
-    pub fn discard(&mut self) {
-        self.next();
-        self.tail = self.reader.offset();
-    }
-
     /**
-     * discards the next char, if it is equal to the one given. Otherwise it does nothing.
+     * Get a identifier from the chars in the range of the collect() method, without advancing tail
      */
-    pub fn discard_if(&mut self, c: Ascii) -> bool {
-        if Some(c) == self.current() {
-            self.discard();
-            return true;
-        }
-        false
+    pub fn ident(&self) -> SmartString<LazyCompact> {
+        as_ident(self.reader.slice(self.tail).unwrap())
     }
 }
 

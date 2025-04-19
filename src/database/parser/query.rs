@@ -30,8 +30,9 @@ where
     }
 
     pub fn new(tagmanager: &'a T, query: &'a str) -> Self {
+        //TODO: use TokenizedString instead of tokens!
         QueryParser {
-            tokens: Lexer::parse(query),
+            tokens: Lexer::parse_str(query),
             tagmanager,
             head: 0,
             boolean_connection: true,
