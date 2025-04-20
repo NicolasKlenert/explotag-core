@@ -58,7 +58,14 @@ impl<'a> AsciiSeeker<'a> {
     }
 
     /**
-     * Get a identifier from the chars in the range of the collect() method, without advancing tail
+     * Get the string from the chars in the range of the collect() method, without advancing tail.
+     */
+    pub fn str(&self) -> &'a str {
+        self.reader.slice(self.tail).unwrap()
+    }
+
+    /**
+     * Get a identifier from the chars in the range of the collect() method, without advancing tail.
      */
     pub fn ident(&self) -> SmartString<LazyCompact> {
         as_ident(self.reader.slice(self.tail).unwrap())

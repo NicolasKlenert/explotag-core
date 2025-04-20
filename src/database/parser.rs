@@ -17,11 +17,17 @@ pub enum ParseError {
     InvalidBrackets,
     #[error("No Negation allowed at that spot")]
     InvalidNegation,
+    #[error("Tagnames must start with a character, no digit or special symbol")]
+    InvalidIdentifier,
     #[error("No Tag with this name found")]
     InvalidTagName,
     #[error("Payload seems invalid")]
     InvalidPayload,
     #[error("Only one boolean connection inbetween tags and conditions allowed")]
     TooManyBooleanConnections,
+    #[error("Invalid Symbol")]
+    InvalidSymbol,
+    #[error("No Identifier found")]
+    MissingIdentifier,
     // UnexptectedEnd,
 }

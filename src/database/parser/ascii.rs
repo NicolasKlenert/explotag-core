@@ -172,6 +172,22 @@ impl Ascii {
         )
     }
 
+    pub fn is_digit(&self) -> bool {
+        matches!(
+            self,
+            Ascii::Digit0
+                | Ascii::Digit1
+                | Ascii::Digit2
+                | Ascii::Digit3
+                | Ascii::Digit4
+                | Ascii::Digit5
+                | Ascii::Digit6
+                | Ascii::Digit7
+                | Ascii::Digit8
+                | Ascii::Digit9
+        )
+    }
+
     pub fn is_numeric(&self) -> bool {
         matches!(
             self,

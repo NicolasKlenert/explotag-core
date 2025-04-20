@@ -1,3 +1,5 @@
+use std::fmt::Display;
+
 use smartstring::alias::String;
 
 use super::{ascii::seeker::AsciiSeeker, ascii::Ascii};
@@ -73,6 +75,30 @@ pub enum Token {
     // SortDesc(&'a str), // sort>score BUT what if we want to sort for muliple values?
 }
 
+impl Display for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Token::Ident(smart_string) => write!(f, "\"{}\"", smart_string),
+            Token::Numerical(smart_string) => write!(f, "{}", smart_string),
+            Token::Colon => write!(f, ":"),
+            Token::BracketOpen => write!(f, "("),
+            Token::BracketClose => write!(f, ")"),
+            Token::ExistNot => write!(f, "-"),
+            Token::Not => write!(f, "!"),
+            Token::And => write!(f, "&"),
+            Token::Or => write!(f, "|"),
+            Token::Equal => write!(f, "="),
+            Token::NotEqual => write!(f, "!="),
+            Token::Less => write!(f, "<"),
+            Token::LessOrEqual => write!(f, "<="),
+            Token::Greater => write!(f, ">"),
+            Token::GreaterOrEqual => write!(f, ">="),
+            Token::Between => write!(f, "BETWEEN"),
+            Token::Sort => write!(f, "SORT"),
+        }
+    }
+}
+
 impl Lexer {
     pub fn parse(text: String) -> TokenizedString {
         let mut tokens = Vec::new();
@@ -94,7 +120,7 @@ impl Lexer {
     pub fn parse_str(text: &str) -> Vec<Token> {
         let mut tokens = Vec::new();
 
-        let mut seeker = AsciiSeeker::new(&text);
+        let mut seeker = AsciiSeeker::new(text);
         while let Some(token) = Self::next_token(&mut seeker) {
             tokens.push(token);
             seeker.collect();
@@ -131,7 +157,13 @@ impl Lexer {
             Ascii::Colon => Self::advance(seeker, Token::Colon),
             Ascii::LeftParenthesis => Self::advance(seeker, Token::BracketOpen),
             Ascii::RightParenthesis => Self::advance(seeker, Token::BracketClose),
-            Ascii::HyphenMinus => Self::advance(seeker, Token::ExistNot),
+            Ascii::HyphenMinus => {
+                if seeker.next().is_some_and(|c| c.is_digit()) {
+                    Self::read_numeral(seeker)
+                } else {
+                    Token::ExistNot
+                }
+            }
             Ascii::ExclamationMark => {
                 if Some(Ascii::EqualsSign) == seeker.next() {
                     Self::advance(seeker, Token::NotEqual)
@@ -222,7 +254,7 @@ impl Lexer {
         while seeker.current().is_some_and(|ascii| ascii.is_numeric()) {
             seeker.next();
         }
-        Token::Numerical(String::from(seeker.consume()))
+        Token::Numerical(seeker.str().into())
     }
 }
 
@@ -233,20 +265,22 @@ mod tests {
     #[test]
     fn lexer_string_tags() {
         let input = "author:name key:va\\&lue complex:\"This is a test\"";
-        let result = Lexer::parse_str(input);
-        let expected = vec![
+        let result = Lexer::parse(input.into());
+        let tokens = vec![
             Token::Ident("author:name".into()),
             Token::Ident("key:va&lue".into()),
             Token::Ident("complex:This is a test".into()),
         ];
-        assert_eq!(result, expected);
+        let ranges = vec![(0, 11), (12, 23), (24, 48)];
+        assert_eq!(result.tokens, tokens);
+        assert_eq!(result.ranges, ranges);
     }
 
     #[test]
     fn lexer_payload_tags() {
         let input = "score=500 & author:me & !favorite";
-        let result = Lexer::parse_str(input);
-        let expected = vec![
+        let result = Lexer::parse(input.into());
+        let tokens = vec![
             Token::Ident("score".into()),
             Token::Equal,
             Token::Numerical("500".into()),
@@ -256,18 +290,117 @@ mod tests {
             Token::Not,
             Token::Ident("favorite".into()),
         ];
-        assert_eq!(result, expected);
+        let ranges = vec![
+            (0, 5),
+            (5, 6),
+            (6, 9),
+            (10, 11),
+            (12, 21),
+            (22, 23),
+            (24, 25),
+            (25, 33),
+        ];
+        assert_eq!(result.tokens, tokens);
+        assert_eq!(result.ranges, ranges);
     }
 
     #[test]
-    fn lexer_payload_tag() {
-        let input = "score=500";
-        let result = Lexer::parse_str(input);
-        let expected = vec![
-            Token::Ident("score".into()),
-            Token::Equal,
-            Token::Numerical("500".into()),
+    fn numerical() {
+        let input = "-10.5_2:3";
+        let result = Lexer::parse(input.into());
+        let tokens = vec![Token::Numerical("-10.5_2:3".into())];
+        let ranges = vec![(0, 9)];
+        assert_eq!(result.tokens, tokens);
+        assert_eq!(result.ranges, ranges);
+    }
+
+    #[test]
+    fn no_space() {
+        let input = "a!=b";
+        let result = Lexer::parse(input.into());
+        let tokens = vec![
+            Token::Ident("a".into()),
+            Token::NotEqual,
+            Token::Ident("b".into()),
         ];
-        assert_eq!(result, expected);
+        let ranges = vec![(0, 1), (1, 3), (3, 4)];
+        assert_eq!(result.tokens, tokens);
+        assert_eq!(result.ranges, ranges);
+    }
+
+    #[test]
+    fn logical() {
+        let input = "value BETWEEN 1 AND 5";
+        let result = Lexer::parse(input.into());
+        let tokens = vec![
+            Token::Ident("value".into()),
+            Token::Between,
+            Token::Numerical("1".into()),
+            Token::And,
+            Token::Numerical("5".into()),
+        ];
+        let ranges = vec![(0, 5), (6, 13), (14, 15), (16, 19), (20, 21)];
+        assert_eq!(result.tokens, tokens);
+        assert_eq!(result.ranges, ranges);
+    }
+
+    #[test]
+    fn identifier() {
+        let input = "!NOT_A-TOKEN";
+        let result = Lexer::parse(input.into());
+        let tokens = vec![Token::Not, Token::Ident("NOT_A-TOKEN".into())];
+        let ranges = vec![(0, 1), (1, 12)];
+        assert_eq!(result.tokens, tokens);
+        assert_eq!(result.ranges, ranges);
+    }
+
+    #[test]
+    fn comparison_chaining() {
+        let input = "x<=1000 OR y>=2000";
+        let result = Lexer::parse(input.into());
+        let tokens = vec![
+            Token::Ident("x".into()),
+            Token::LessOrEqual,
+            Token::Numerical("1000".into()),
+            Token::Or,
+            Token::Ident("y".into()),
+            Token::GreaterOrEqual,
+            Token::Numerical("2000".into()),
+        ];
+        let ranges = vec![
+            (0, 1),
+            (1, 3),
+            (3, 7),
+            (8, 10),
+            (11, 12),
+            (12, 14),
+            (14, 18),
+        ];
+        assert_eq!(result.tokens, tokens);
+        assert_eq!(result.ranges, ranges);
+    }
+
+    #[test]
+    fn invalid_numerical_token() {
+        let input = "--123";
+        let result = Lexer::parse(input.into());
+        let tokens = vec![Token::ExistNot, Token::Numerical("-123".into())];
+        let ranges = vec![(0, 1), (1, 5)];
+        assert_eq!(result.tokens, tokens);
+        assert_eq!(result.ranges, ranges);
+    }
+
+    #[test]
+    fn identifier_breaking_sequence() {
+        let input = "foo!bar";
+        let result = Lexer::parse(input.into());
+        let tokens = vec![
+            Token::Ident("foo".into()),
+            Token::Not,
+            Token::Ident("bar".into()),
+        ];
+        let ranges = vec![(0, 3), (3, 4), (4, 7)];
+        assert_eq!(result.tokens, tokens);
+        assert_eq!(result.ranges, ranges);
     }
 }
