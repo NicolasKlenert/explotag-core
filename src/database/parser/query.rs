@@ -2,18 +2,18 @@ use crate::database::{
     query::{
         condition::{QueryConditionToken, TagConditionQuery},
         relation::Relation,
-        Query, QueryTagToken,
+        tag, Query, QueryTagToken,
     },
     tag::{manager::TagManager, Payload, PayloadType, TagId},
 };
 
 use super::{
-    lexer::{Lexer, Token},
+    lexer::{Token, TokenizeStringExtTrait, TokenizedString},
     ParseError,
 };
 
 pub struct QueryParser<'a, T> {
-    tokens: Vec<Token>,
+    tokens: TokenizedString,
     tagmanager: &'a T,
     head: usize,
     boolean_connection: bool,
@@ -25,14 +25,13 @@ impl<'a, T> QueryParser<'a, T>
 where
     T: TagManager,
 {
-    pub fn parse(tagmanager: &'a T, query: &'a str) -> Result<Query, ParseError> {
+    pub fn parse(tagmanager: &'a T, query: &'a str) -> Query {
         Self::new(tagmanager, query).build()
     }
 
     pub fn new(tagmanager: &'a T, query: &'a str) -> Self {
-        //TODO: use TokenizedString instead of tokens!
         QueryParser {
-            tokens: Lexer::parse_str(query),
+            tokens: query.tokenize(),
             tagmanager,
             head: 0,
             boolean_connection: true,
@@ -41,12 +40,12 @@ where
         }
     }
 
-    pub fn build(mut self) -> Result<Query, ParseError> {
-        while self.head < self.tokens.len() {
-            match &self.tokens[self.head] {
+    pub fn build(mut self) -> Query {
+        while let Some(token) = self.tokens.get(self.head) {
+            match token {
                 Token::Ident(_) => {
                     self.check_boolean_connection();
-                    let tag = QueryTagToken::Tag(self.tag()?);
+                    let tag = QueryTagToken::Tag(self.tag());
                     self.query.push(tag);
                     self.boolean_connection = false;
                 }
@@ -57,7 +56,11 @@ where
                 }
                 Token::BracketClose => {
                     if self.bracket_count == 0 {
-                        return Err(ParseError::InvalidBrackets);
+                        self.query.push_err(ParseError::critical(
+                            self.tokens.span(self.head),
+                            "Ignoring closing bracket. Nothing to close.".into(),
+                        ));
+                        continue;
                     }
                     self.bracket_count += 1;
                     self.query.push(QueryTagToken::RightParenthesis)
@@ -67,19 +70,23 @@ where
                     self.query.push(QueryTagToken::Not)
                 }
                 Token::And => {
-                    self.set_boolean_connection()?;
-                    self.query.push(QueryTagToken::And)
+                    self.set_boolean_connection(QueryTagToken::And);
                 }
                 Token::Or => {
-                    self.set_boolean_connection()?;
-                    self.query.push(QueryTagToken::Or)
+                    self.set_boolean_connection(QueryTagToken::Or);
                 }
                 Token::Sort => todo!(),
-                _ => return Err(ParseError::NoTagForCondition),
+                _ => {
+                    // return Err(ParseError::NoTagForCondition)
+                    self.query.push_err(ParseError::critical(
+                        self.tokens.span(self.head),
+                        "Another token expected".into(),
+                    ));
+                }
             }
             self.head += 1;
         }
-        Ok(self.query)
+        self.query
     }
 
     fn check_boolean_connection(&mut self) {
@@ -89,33 +96,45 @@ where
         }
     }
 
-    fn set_boolean_connection(&mut self) -> Result<(), ParseError> {
+    fn set_boolean_connection(&mut self, conn: QueryTagToken) {
         if self.boolean_connection {
-            return Err(ParseError::TooManyBooleanConnections);
+            self.query.push_err(ParseError::critical(
+                self.tokens.span(self.head),
+                "Ignoring second boolean connection. Already set one".into(),
+            ));
+            self.boolean_connection = true;
+        } else {
+            self.query.push(conn);
         }
-        self.boolean_connection = true;
-        Ok(())
     }
 
-    fn tag(&mut self) -> Result<TagConditionQuery, ParseError> {
+    fn tag(&mut self) -> TagConditionQuery {
         // find location of next tag or end -> strictly speaking this is only necessary when we allow for multiple conditions
         let mut next_tag = self.head + 1;
-        while next_tag < self.tokens.len() && !matches!(self.tokens[next_tag], Token::Ident(_)) {
+        // while let Some(tag) = self.tokens.get(next_tag)
+        //     && !matches!(tag, Token::Ident(_))
+        while next_tag < self.tokens.number_of_tokens()
+            && !matches!(self.tokens.get(next_tag).unwrap(), Token::Ident(_))
+        {
             next_tag += 1;
         }
         // find last condition if there is one
         let mut last_cond = next_tag - 1;
-        while last_cond > self.head && !matches!(self.tokens[last_cond], Token::Numerical(_)) {
+        while last_cond > self.head
+            && !matches!(self.tokens.get(last_cond).unwrap(), Token::Numerical(_))
+        {
             last_cond -= 1;
         }
         let from = self.head;
         self.head = last_cond;
-        Self::parse_tag(&self.tokens[from..=last_cond], self.tagmanager)
+        Self::parse_tag(&self.tokens.tokens()[from..=last_cond], self.tagmanager)
     }
 
-    pub fn parse_tag(tokens: &[Token], tagmanager: &'a T) -> Result<TagConditionQuery, ParseError> {
+    pub fn parse_tag(tokens: &[Token], tagmanager: &'a T) -> TagConditionQuery {
         let Token::Ident(name) = &tokens[0] else {
-            return Err(ParseError::NoTagForCondition);
+            return;
+            // this path should never happen... -> still we must return a TagConditionQuery
+            // return Err(ParseError::NoTagForCondition);
         };
 
         let (id, payload_type) = tagmanager.get(name).ok_or(ParseError::InvalidTagName)?;

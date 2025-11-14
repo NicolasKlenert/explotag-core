@@ -29,7 +29,7 @@ impl<'a> BuildSQL<'a> for &QueryConditionToken {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TagConditionQuery {
-    //TODO: instead of tagId, we should only have tagname!
+    //TODO: instead of tagId, we should only have tagname! -> generic with either TagName or TagId
     pub(crate) tag: TagId,
     pub(crate) payload_type: PayloadType,
     pub(crate) conditions: SmallVec<[QueryConditionToken; 3]>,

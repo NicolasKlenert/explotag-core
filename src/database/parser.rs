@@ -3,31 +3,175 @@ pub mod insert;
 pub mod lexer;
 pub mod query;
 
+use lexer::TokenizedString;
 use thiserror::Error;
 
-#[derive(Error, Debug, PartialEq, Eq)]
-pub enum ParseError {
-    #[error("Token is invalid")]
-    InvalidToken,
-    #[error("The was no left parenthesis to close")]
-    NoBracketToClose,
-    #[error("Conditions can only be applied to tags")]
-    NoTagForCondition,
-    #[error("Parenthesis are not allowed at that spot")]
-    InvalidBrackets,
-    #[error("No Negation allowed at that spot")]
-    InvalidNegation,
-    #[error("Tagnames must start with a character, no digit or special symbol")]
-    InvalidIdentifier,
-    #[error("No Tag with this name found")]
-    InvalidTagName,
-    #[error("Payload seems invalid")]
+// pub struct EmptyParseError {
+//     source: TokenizedString,
+// }
+
+// impl EmptyParseError {
+//     pub fn missing_identifier(self, before: usize) -> ParseError {
+//         ParseError {
+//             source: self.source,
+//             kind: ParseErrorKind::MissingIdentifier(before),
+//         }
+//     }
+
+//     pub fn negation_means_delete(self, equal_token: usize) -> ParseError {
+//         ParseError {
+//             source: self.source,
+//             kind: ParseErrorKind::NegationMeansDelete(equal_token),
+//         }
+//     }
+
+//     pub fn payload_must_be_numerical(self, expected_payload_token: usize) -> ParseError {
+//         ParseError {
+//             source: self.source,
+//             kind: ParseErrorKind::PayloadMustBeNumerical(expected_payload_token),
+//         }
+//     }
+
+//     pub fn invalid_payload(self, payload_token: usize) -> ParseError {
+//         ParseError {
+//             source: self.source,
+//             kind: ParseErrorKind::InvalidPayload(payload_token),
+//         }
+//     }
+
+//     pub fn double_negation(self, second_negation: usize) -> ParseError {
+//         ParseError {
+//             source: self.source,
+//             kind: ParseErrorKind::DoubleNegation(second_negation),
+//         }
+//     }
+
+//     pub fn invalid_identifier(self, expected_identifier_token: usize) -> ParseError {
+//         ParseError {
+//             source: self.source,
+//             kind: ParseErrorKind::InvalidIdentifier(expected_identifier_token),
+//         }
+//     }
+// }
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct Span {
+    start: usize,
+    end: usize,
+}
+
+impl Span {
+    //TODO: we may want to guarantee that start <= end
+    pub fn new(start: usize, end: usize) -> Self {
+        Self { start, end }
+    }
+
+    pub fn extend(self, other: Self) -> Self {
+        Span {
+            start: self.start.min(other.start),
+            end: self.end.max(other.end),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErrorSeverity {
+    Critical,
+    Warning,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    primary_location: Span,
+    affected_area: Span,
+    severity: ErrorSeverity,
+    message: String,
+}
+
+impl ParseError {
+    pub fn critical(location: Span, message: String) -> ParseError {
+        ParseError {
+            primary_location: location,
+            affected_area: location,
+            severity: ErrorSeverity::Critical,
+            message,
+        }
+    }
+
+    pub fn warning(location: Span, message: String) -> ParseError {
+        ParseError {
+            primary_location: location,
+            affected_area: location,
+            severity: ErrorSeverity::Critical,
+            message,
+        }
+    }
+
+    pub fn affected(self, area: Span) -> Self {
+        Self {
+            primary_location: self.primary_location,
+            affected_area: area,
+            severity: self.severity,
+            message: self.message,
+        }
+    }
+
+    pub fn extend(self, area: Span) -> Self {
+        Self {
+            primary_location: self.primary_location,
+            affected_area: self.primary_location.extend(area),
+            severity: self.severity,
+            message: self.message,
+        }
+    }
+
+    pub fn location(&self) -> Span {
+        self.primary_location
+    }
+
+    pub fn area(&self) -> Span {
+        self.affected_area
+    }
+}
+
+// #[derive(Error, Debug, Copy, Clone, PartialEq, Eq)]
+// pub enum ParseErrorKind {
+//     #[error("Error not defined")]
+//     NotDefined,
+//     #[error("Token is invalid")]
+//     InvalidToken,
+//     #[error("The was no left parenthesis to close")]
+//     NoBracketToClose,
+//     #[error("Conditions can only be applied to tags")]
+//     NoTagForCondition,
+//     #[error("Parenthesis are not allowed at that spot")]
+//     InvalidBrackets,
+//     #[error("No Negation allowed at that spot")]
+//     InvalidNegation,
+//     #[error("Tagnames must start with a character, no digit or special symbol")]
+//     InvalidIdentifier(usize),
+//     #[error("No Tag with this name found")]
+//     InvalidTagName(usize),
+//     #[error("Payload seems invalid")]
+//     InvalidPayload(usize),
+//     #[error("Only one boolean connection inbetween tags and conditions allowed")]
+//     TooManyBooleanConnections,
+//     #[error("Invalid Symbol")]
+//     InvalidSymbol,
+//     #[error("No Identifier found")]
+//     MissingIdentifier(usize),
+//     #[error(
+//         "Insertions do not allow negation of payload tags, as negation means deleting the tag"
+//     )]
+//     NegationMeansDelete(usize),
+//     #[error("Payload expected, must be numerical")]
+//     PayloadMustBeNumerical(usize),
+//     #[error("Double Negation is not allowed")]
+//     DoubleNegation(usize),
+// }
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ParseErrorKind {
     InvalidPayload,
-    #[error("Only one boolean connection inbetween tags and conditions allowed")]
-    TooManyBooleanConnections,
-    #[error("Invalid Symbol")]
-    InvalidSymbol,
-    #[error("No Identifier found")]
-    MissingIdentifier,
-    // UnexptectedEnd,
+    InvalidTagName,
 }

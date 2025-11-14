@@ -138,10 +138,10 @@ impl PayloadType {
     /**
      * Try to parse a string to the specified Payload.
      */
-    pub fn parse(&self, text: &str) -> Result<Payload, ParseError> {
+    pub fn parse(&self, text: &str) -> Result<Payload, ()> {
         match self {
             PayloadType::None => Ok(Payload::None(NoPayload::new())),
-            PayloadType::Score => Ok(Payload::Score(Score::from_str(text)?)),
+            PayloadType::Score => Ok(Payload::Score(Score::from_str(text).map_err(|_| ())?)),
             // PayloadType::Date => Ok(Payload::Date(Date::from_str_bound(text, bound)?)),
             // PayloadType::Time => Ok(Payload::Time(text.parse::<Time>()?)),
             // PayloadType::DateTime => Ok(Payload::DateTime(text.parse::<DateTime>()?)),

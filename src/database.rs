@@ -387,16 +387,20 @@ impl Database {
      * Give all files in the given directory all tags given by insert.
      */
     pub fn insert(&self, dir: &str, insert: &str) -> Result<(), ParseError> {
-        let mut insert = InsertionParser::parse(insert)?
-            .into_iter()
-            .map(|tagname| tagname.resolve(self))
-            .flat_map(Result::ok);
+        //TODO: do now allow dir string and insert string. Instead parsing and resolving should be done outside!
+        //TODO: -> we take FileId and InsertionTagId!
+        //TODO: if we want to do bulk, we may want to allow Slices of these also (or iterators)
+        let insert = InsertionParser::parse(insert.into()).resolve(self);
+        // .tags()
+        // .into_iter()
+        // .map(|tagname| tagname.resolve(self))
+        // .flat_map(Result::ok);
 
         // TODO: this might be a problem, as paths can change over time, the path might not map correctly to the filehash...
         // Instead we want a get_fileid_or_create_from_path function!
         let fileids = self.get_fileids_from_path(dir);
         for fileid in fileids {
-            for tag in &mut insert {
+            for tag in insert.tags() {
                 if let Some(payload) = tag.payload() {
                     self.add_tag(fileid, tag.id(), payload);
                 } else {

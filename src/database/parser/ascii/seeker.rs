@@ -1,4 +1,4 @@
-use crate::database::parser::lexer::as_ident;
+use crate::database::parser::{lexer::as_ident, Span};
 
 use super::{reader::AsciiReader, Ascii};
 use smartstring::{LazyCompact, SmartString};
@@ -41,10 +41,10 @@ impl<'a> AsciiSeeker<'a> {
     /**
      * Collect without current char. Update tail.
      */
-    pub fn collect(&mut self) -> (usize, usize) {
+    pub fn collect(&mut self) -> Span {
         let index = self.tail;
         self.tail = self.reader.head();
-        (index, self.tail)
+        Span::new(index, self.tail)
     }
 
     /**

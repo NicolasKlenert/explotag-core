@@ -3,7 +3,7 @@ use crate::database::parser::ParseError;
 use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
 use skillratings::glicko2::Glicko2Rating;
-use std::str::FromStr;
+use std::{num::ParseFloatError, str::FromStr};
 
 //TODO: this does not work, as the byte order of f64 is incorrect. Instead SQL Score is a wrapper around bytes ("in the correct order").
 //TODO: we then decode the f64 when necessary. We also encode f64 when necessary.
@@ -49,12 +49,13 @@ impl Score {
 }
 
 impl FromStr for Score {
-    type Err = ParseError;
+    type Err = ParseFloatError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(Self::with_rating(
-            s.parse::<f64>().map_err(|_| ParseError::InvalidPayload)?,
-        ))
+        Ok(Self::with_rating(s.parse()?))
+        // Ok(Self::with_rating(
+        //     s.parse::<f64>().map_err(|err| ParseError::InvalidPayload)?,
+        // ))
     }
 }
 

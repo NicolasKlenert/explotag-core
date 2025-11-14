@@ -2,7 +2,10 @@ use std::fmt::Display;
 
 use smartstring::alias::String;
 
-use super::{ascii::seeker::AsciiSeeker, ascii::Ascii};
+use super::{
+    ascii::{seeker::AsciiSeeker, Ascii},
+    Span,
+};
 
 pub fn as_ident(source: &str) -> String {
     let mut ident = String::new();
@@ -33,6 +36,12 @@ impl TokenizeStringExtTrait for String {
     }
 }
 
+impl TokenizeStringExtTrait for &str {
+    fn tokenize(self) -> TokenizedString {
+        Lexer::parse(self.into())
+    }
+}
+
 /**
  * The Lexer parses the input into tokens, the tokens are hereby simple identifiers/numbers/keywords.
  *
@@ -40,19 +49,39 @@ impl TokenizeStringExtTrait for String {
  */
 pub struct Lexer {}
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenizedString {
     source: String,
     tokens: Vec<Token>,
-    ranges: Vec<(usize, usize)>,
+    ranges: Vec<Span>,
 }
 
 impl TokenizedString {
+    pub fn get(&self, index: usize) -> Option<&Token> {
+        self.tokens.get(index)
+    }
+
+    pub fn number_of_tokens(&self) -> usize {
+        self.tokens.len()
+    }
+
     pub fn tokens(&self) -> &Vec<Token> {
         &self.tokens
     }
+
+    pub fn span(&self, token_index: usize) -> Span {
+        self.ranges[token_index]
+    }
+
+    pub fn area(&self, start_index: usize, end_index: usize) -> Span {
+        Span {
+            start: self.ranges[start_index].start,
+            end: self.ranges[end_index].end,
+        }
+    }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Token {
     Ident(String), // still contains the escapding characters, must still be removed (\ and ")
     Numerical(String),
@@ -271,7 +300,7 @@ mod tests {
             Token::Ident("key:va&lue".into()),
             Token::Ident("complex:This is a test".into()),
         ];
-        let ranges = vec![(0, 11), (12, 23), (24, 48)];
+        let ranges = vec![Span::new(0, 11), Span::new(12, 23), Span::new(24, 48)];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
     }
@@ -291,14 +320,14 @@ mod tests {
             Token::Ident("favorite".into()),
         ];
         let ranges = vec![
-            (0, 5),
-            (5, 6),
-            (6, 9),
-            (10, 11),
-            (12, 21),
-            (22, 23),
-            (24, 25),
-            (25, 33),
+            Span::new(0, 5),
+            Span::new(5, 6),
+            Span::new(6, 9),
+            Span::new(10, 11),
+            Span::new(12, 21),
+            Span::new(22, 23),
+            Span::new(24, 25),
+            Span::new(25, 33),
         ];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
@@ -309,7 +338,7 @@ mod tests {
         let input = "-10.5_2:3";
         let result = Lexer::parse(input.into());
         let tokens = vec![Token::Numerical("-10.5_2:3".into())];
-        let ranges = vec![(0, 9)];
+        let ranges = vec![Span::new(0, 9)];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
     }
@@ -323,7 +352,7 @@ mod tests {
             Token::NotEqual,
             Token::Ident("b".into()),
         ];
-        let ranges = vec![(0, 1), (1, 3), (3, 4)];
+        let ranges = vec![Span::new(0, 1), Span::new(1, 3), Span::new(3, 4)];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
     }
@@ -339,7 +368,13 @@ mod tests {
             Token::And,
             Token::Numerical("5".into()),
         ];
-        let ranges = vec![(0, 5), (6, 13), (14, 15), (16, 19), (20, 21)];
+        let ranges = vec![
+            Span::new(0, 5),
+            Span::new(6, 13),
+            Span::new(14, 15),
+            Span::new(16, 19),
+            Span::new(20, 21),
+        ];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
     }
@@ -349,7 +384,7 @@ mod tests {
         let input = "!NOT_A-TOKEN";
         let result = Lexer::parse(input.into());
         let tokens = vec![Token::Not, Token::Ident("NOT_A-TOKEN".into())];
-        let ranges = vec![(0, 1), (1, 12)];
+        let ranges = vec![Span::new(0, 1), Span::new(1, 12)];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
     }
@@ -368,13 +403,13 @@ mod tests {
             Token::Numerical("2000".into()),
         ];
         let ranges = vec![
-            (0, 1),
-            (1, 3),
-            (3, 7),
-            (8, 10),
-            (11, 12),
-            (12, 14),
-            (14, 18),
+            Span::new(0, 1),
+            Span::new(1, 3),
+            Span::new(3, 7),
+            Span::new(8, 10),
+            Span::new(11, 12),
+            Span::new(12, 14),
+            Span::new(14, 18),
         ];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
@@ -385,7 +420,7 @@ mod tests {
         let input = "--123";
         let result = Lexer::parse(input.into());
         let tokens = vec![Token::ExistNot, Token::Numerical("-123".into())];
-        let ranges = vec![(0, 1), (1, 5)];
+        let ranges = vec![Span::new(0, 1), Span::new(1, 5)];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
     }
@@ -399,7 +434,7 @@ mod tests {
             Token::Not,
             Token::Ident("bar".into()),
         ];
-        let ranges = vec![(0, 3), (3, 4), (4, 7)];
+        let ranges = vec![Span::new(0, 3), Span::new(3, 4), Span::new(4, 7)];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
     }

@@ -26,26 +26,32 @@ pub struct Query {
     tags: Vec<QueryTagToken>,
     sort: Option<TagId>,
     sort_descending: bool,
+    errors: Vec<ParseError>,
 }
 
 impl Query {
-    pub fn parse(db: &Database, query: &str) -> Result<Self, ParseError> {
+    pub fn parse(db: &Database, query: &str) -> Self {
         QueryParser::parse(db, query)
     }
 
-    pub fn with_tokens<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = QueryTagToken>,
-    {
-        Self {
-            tags: iter.into_iter().collect(),
-            sort: None,
-            sort_descending: false,
-        }
-    }
+    // pub fn with_tokens<T>(iter: T) -> Self
+    // where
+    //     T: IntoIterator<Item = QueryTagToken>,
+    // {
+    //     Self {
+    //         tags: iter.into_iter().collect(),
+    //         sort: None,
+    //         sort_descending: false,
+    //         errors: Vec::new(),
+    //     }
+    // }
 
     pub fn push(&mut self, element: QueryTagToken) {
         self.tags.push(element);
+    }
+
+    pub fn push_err(&mut self, err: ParseError) {
+        self.errors.push(err);
     }
 }
 

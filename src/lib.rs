@@ -2,6 +2,7 @@ use database::Database;
 use serde::{Deserialize, Serialize};
 pub mod database;
 mod list;
+pub mod multivec;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {}
