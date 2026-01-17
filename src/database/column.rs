@@ -31,7 +31,9 @@ pub use set::{ColumnIterator, ColumnSet};
  * Should be derived, so we can make sure that all enum variants are bitmasks of u8! -> see enumset
  */
 pub trait SqlColumn {
+    /// Column amount. Only up to 8 columns are possible.
     const SIZE: usize;
+    // The column we look at currently. Must return a bitset with one bit set.
     fn into_u8(self) -> u8;
     // only one bit is set (guaranteed) as we use transmute! The representation MUST be u8 (or empty)!
     fn from_u8(val: u8) -> Self;
@@ -84,7 +86,7 @@ where
 
     /**
      * takes an iterator over ValueRef, same order as columns() generates.
-     * However at tome point, when associated const generics are allowed, disregard the iterator
+     * However at some point, when associated const generics are allowed, disregard the iterator
      * and use fn create(data: [ValueRef<'_>; Self::Datapoint::SIZE])
      */
     fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self>;

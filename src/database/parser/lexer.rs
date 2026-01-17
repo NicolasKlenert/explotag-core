@@ -3,8 +3,8 @@ use std::fmt::Display;
 use smartstring::alias::String;
 
 use super::{
-    ascii::{seeker::AsciiSeeker, Ascii},
     Span,
+    ascii::{Ascii, seeker::AsciiSeeker},
 };
 
 pub fn as_ident(source: &str) -> String {
@@ -102,6 +102,15 @@ pub enum Token {
     Sort,
     // SortAsc(&'a str),  // sort with the specified tag (sort:score OR sort<score) -> we allow Token::Sort, Token::Colon, Token::Ident
     // SortDesc(&'a str), // sort>score BUT what if we want to sort for muliple values?
+}
+
+impl Token {
+    pub fn get_value(&self) -> Option<&str> {
+        match self {
+            Token::Ident(str) | Token::Numerical(str) => Some(str),
+            _ => None,
+        }
+    }
 }
 
 impl Display for Token {

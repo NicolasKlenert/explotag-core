@@ -3,6 +3,8 @@ pub mod insert;
 pub mod lexer;
 pub mod query;
 
+use std::fmt::Display;
+
 use lexer::TokenizedString;
 use thiserror::Error;
 
@@ -72,6 +74,18 @@ impl Span {
             end: self.end.max(other.end),
         }
     }
+
+    pub fn empty(&self) -> bool {
+        self.start >= self.end
+    }
+
+    pub fn start(&self) -> usize {
+        self.start
+    }
+
+    pub fn end(&self) -> usize {
+        self.end
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +94,9 @@ pub enum ErrorSeverity {
     Warning,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+// TODO: Think about what a parse error should really show!
+// -> also ParseErrors are collected, as warnings may be ignored!
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub struct ParseError {
     primary_location: Span,
     affected_area: Span,
@@ -134,6 +150,12 @@ impl ParseError {
     }
 }
 
+impl Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        todo!()
+    }
+}
+
 // #[derive(Error, Debug, Copy, Clone, PartialEq, Eq)]
 // pub enum ParseErrorKind {
 //     #[error("Error not defined")]
@@ -172,6 +194,7 @@ impl ParseError {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum ParseErrorKind {
+    DatabaseError,
     InvalidPayload,
     InvalidTagName,
 }

@@ -1,6 +1,9 @@
 use database::Database;
 use serde::{Deserialize, Serialize};
 pub mod database;
+pub mod datacatpure;
+pub mod datamanager;
+pub mod fm;
 mod list;
 pub mod multivec;
 
@@ -17,6 +20,14 @@ macro_rules! test_file {
     };
 }
 pub(crate) use test_file;
+
+pub mod constants {
+    /// Max bytes used in tagname as well as any enum-like string payload (e.g. creator)
+    pub const MAX_BYTES_TEMPLATE: usize = 255;
+    pub const MAX_INSERTIONS_PER_RULE: usize = 8;
+    pub const MAX_FALLBACKS_PER_INSERTION: usize = 1;
+    pub const MAX_COLUMNS_PER_PAYLOAD: usize = 8;
+}
 
 // // open the database
 // thread_local! {

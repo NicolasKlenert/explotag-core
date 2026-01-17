@@ -1,9 +1,17 @@
-use crate::database::parser::ParseError;
+use crate::database::{
+    SqlColumnAffinity, SqlColumnInformation,
+    column::{SqlColumn, ToSqlInsertionParam},
+    parser::ParseError,
+};
 
 use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
 use skillratings::glicko2::Glicko2Rating;
-use std::{num::ParseFloatError, str::FromStr};
+use std::{
+    fmt::{Display, write},
+    num::ParseFloatError,
+    str::FromStr,
+};
 
 //TODO: this does not work, as the byte order of f64 is incorrect. Instead SQL Score is a wrapper around bytes ("in the correct order").
 //TODO: we then decode the f64 when necessary. We also encode f64 when necessary.
@@ -14,6 +22,20 @@ pub struct Score {
     rating: [u8; 8],
     deviation: [u8; 8],
     volatility: [u8; 8],
+}
+
+impl Display for Score {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", f64::from_be_bytes(self.rating))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[repr(u8)]
+pub enum ScoreData {
+    Rating = 0b1,
+    Deviation = 0b10,
+    Volatility = 0b100,
 }
 
 impl Default for Score {
@@ -66,6 +88,69 @@ impl FromRaw for Score {
 }
 
 impl ToRaw for Score {}
+
+impl SqlColumn for ScoreData {
+    const SIZE: usize = 3;
+
+    fn name(&self) -> &'static str {
+        match self {
+            ScoreData::Rating => "rating",
+            ScoreData::Deviation => "deviation",
+            ScoreData::Volatility => "volatility",
+        }
+    }
+
+    fn info(&self) -> SqlColumnInformation {
+        match self {
+            ScoreData::Rating => SqlColumnInformation {
+                affinity: SqlColumnAffinity::Real,
+                nullable: false,
+            },
+            ScoreData::Deviation => SqlColumnInformation {
+                affinity: SqlColumnAffinity::Real,
+                nullable: true,
+            },
+            ScoreData::Volatility => SqlColumnInformation {
+                affinity: SqlColumnAffinity::Real,
+                nullable: true,
+            },
+        }
+    }
+
+    fn into_u8(self) -> u8 {
+        self as u8
+    }
+
+    fn from_u8(val: u8) -> Self {
+        unsafe { ::std::mem::transmute(val) }
+    }
+}
+
+impl ToSqlInsertionParam for Score {
+    const TABLE: &'static str = "scoretag";
+    type Datapoint = ScoreData;
+
+    fn param(&self, datapoint: Self::Datapoint) -> rusqlite::types::ToSqlOutput {
+        todo!()
+    }
+
+    fn parse_default(
+        text: &str,
+    ) -> Option<(Self, crate::database::column::ColumnSet<Self::Datapoint>)> {
+        todo!()
+    }
+
+    fn parse_with_mask(
+        text: &str,
+        mask: &crate::database::column::ColumnSet<Self::Datapoint>,
+    ) -> Option<Self> {
+        todo!()
+    }
+
+    fn create(data: crate::database::column::CreateSet<'_, Self::Datapoint>) -> Option<Self> {
+        todo!()
+    }
+}
 
 mod tests {
     use super::*;

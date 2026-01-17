@@ -1,6 +1,8 @@
-use crate::database::parser::{lexer::as_ident, Span};
+use std::io::Seek;
 
-use super::{reader::AsciiReader, Ascii};
+use crate::database::parser::{Span, lexer::as_ident};
+
+use super::{Ascii, reader::AsciiReader};
 use smartstring::{LazyCompact, SmartString};
 
 /**
@@ -20,6 +22,20 @@ impl<'a> AsciiSeeker<'a> {
     }
 
     /**
+     * Start from the next valid Ascii after or at start offset.
+     */
+    pub fn start_from(text: &'a str, start: usize) -> AsciiSeeker<'a> {
+        let mut reader = AsciiReader::new(text);
+        reader.seek(std::io::SeekFrom::Start(start as u64));
+        let tail = reader.head();
+        Self { reader, tail }
+    }
+
+    pub fn head(&self) -> usize {
+        self.reader.head()
+    }
+
+    /**
      * Advance.
      */
     pub fn next(&mut self) -> Option<Ascii> {
@@ -28,6 +44,13 @@ impl<'a> AsciiSeeker<'a> {
 
     pub fn current(&self) -> Option<Ascii> {
         self.reader.current_ascii()
+    }
+
+    /**
+     * Update tail without advancing.
+     */
+    pub fn discard_tail(&mut self) {
+        self.tail = self.reader.head();
     }
 
     /**
@@ -70,6 +93,70 @@ impl<'a> AsciiSeeker<'a> {
     pub fn ident(&self) -> SmartString<LazyCompact> {
         as_ident(self.reader.slice(self.tail).unwrap())
     }
+
+    /**
+     * Advances the seeker until either the end of the text is reached or the given ascii is found.
+     */
+    pub fn advance_until(&mut self, ascii: Ascii) {
+        while self.next().is_some_and(|a| a != ascii) {}
+    }
+
+    /**
+     * Advances the seeker until either the end of the text is reached or one of the given ascii is found.
+     */
+    pub fn advance_until_either(&mut self, a: Ascii, b: Ascii) {
+        while self.next().is_some_and(|x| x != a && x != b) {}
+    }
+
+    /**
+     * Advances until end of text or the given ascii is reached and consumes.
+     */
+    pub fn consume_until(&mut self, ascii: Ascii) -> &'a str {
+        self.advance_until(ascii);
+        self.consume()
+    }
+
+    /**
+     * Advances to end of text or the given ascii is reached and consumes. The searched-for ascii is included.
+     */
+    pub fn consume_to(&mut self, ascii: Ascii) -> &'a str {
+        self.advance_until(ascii);
+        self.next();
+        self.consume()
+    }
+
+    /**
+     * Advances until end of text or the given ascii is reached and collects.
+     */
+    pub fn collect_until(&mut self, ascii: Ascii) -> Span {
+        self.advance_until(ascii);
+        self.collect()
+    }
+
+    /**
+     * Advances to end of text or the given ascii is reached and collects. The searched-for ascii is included.
+     */
+    pub fn collect_to(&mut self, ascii: Ascii) -> Span {
+        self.advance_until(ascii);
+        self.next();
+        self.collect()
+    }
+
+    /**
+     * Returns true if the end was reached.
+     */
+    pub fn eof(&self) -> bool {
+        self.reader.eof()
+    }
+}
+
+impl<'a> std::io::Seek for AsciiSeeker<'a> {
+    /**
+     * Seeking is done in bytes and clamped to the next starting byte of utf8. Panic might occur when seeking backwards.
+     */
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.reader.seek(pos)
+    }
 }
 
 #[cfg(test)]
@@ -98,5 +185,17 @@ mod tests {
         assert_eq!(seeker.next(), None);
         let token3 = seeker.consume();
         assert_eq!(token3, "seeker");
+    }
+
+    #[test]
+    fn test_seeker_advance_until() {
+        let input = "test seeker";
+        let mut seeker = AsciiSeeker::new(input);
+        assert_eq!(seeker.consume_to(Ascii::SmallE), "t");
+        assert_eq!(seeker.consume_to(Ascii::SmallE), "est s");
+        assert_eq!(seeker.consume_to(Ascii::SmallE), "e");
+        assert_eq!(seeker.consume_to(Ascii::SmallE), "ek");
+        assert_eq!(seeker.consume_to(Ascii::SmallE), "er");
+        assert!(seeker.eof());
     }
 }

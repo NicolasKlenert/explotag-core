@@ -1,12 +1,16 @@
 use std::str::FromStr;
 
-use crate::database::tag::{manager::TagManager, none::NoPayload, Payload, TagId};
+use crate::database::tag::{
+    Payload, TagId,
+    manager::{ManagerError, TagManager},
+    none::NoPayload,
+};
 use smartstring::alias::String;
 use time::error::Parse;
 
 use super::{
-    lexer::{Lexer, Token, TokenizeStringExtTrait, TokenizedString},
     ParseError, ParseErrorKind,
+    lexer::{Lexer, Token, TokenizeStringExtTrait, TokenizedString},
 };
 
 /**
@@ -59,15 +63,23 @@ impl TagResolve for InsertionTagName {
         if let Some(payload) = &self.payload {
             let tagid = tagmanager
                 .get_or_create(&self.tagname, payload.discriminant())
-                .ok_or(ParseErrorKind::InvalidPayload)?;
+                .map_err(|err| match err {
+                    ManagerError::DatabaseError => ParseErrorKind::DatabaseError,
+                    ManagerError::IncongruentUpdate => ParseErrorKind::InvalidPayload,
+                    ManagerError::NoSuchName => ParseErrorKind::InvalidTagName,
+                    ManagerError::NameAlreadyExists
+                    | ManagerError::InvalidID
+                    | ManagerError::InvalidPayload => unreachable!(),
+                })?;
             Ok(InsertionTagId {
                 tagid,
                 payload: self.payload,
             })
         } else {
+            // TODO: check if we even want this or if we should use self.payload.unwrap_or(NoPayload)
             let tagid = tagmanager
                 .get(&self.tagname)
-                .ok_or(ParseErrorKind::InvalidTagName)?
+                .map_err(|_| ParseErrorKind::InvalidTagName)?
                 .0;
             Ok(InsertionTagId {
                 tagid,
@@ -129,6 +141,10 @@ impl<T: TagResolve> Insertion<T> {
                 }
                 Err(err) => {
                     errors.push(match err {
+                        ParseErrorKind::DatabaseError => ParseError::critical(
+                            self.tokens.span(index),
+                            "Database encountered an error".into(),
+                        ),
                         ParseErrorKind::InvalidPayload => ParseError::critical(
                             self.tokens.span(index),
                             "Payload has an invalid type".into(),

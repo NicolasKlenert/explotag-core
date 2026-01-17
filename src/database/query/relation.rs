@@ -1,6 +1,6 @@
 use super::super::{statement::SqlStatement, BuildSQL};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Relation {
     Equal,
     NotEqual,
@@ -10,6 +10,8 @@ pub enum Relation {
     Greater,
     Is,
     IsNot,
+    // Between
+    // Similar
 }
 
 impl Relation {

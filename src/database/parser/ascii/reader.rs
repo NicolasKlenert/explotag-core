@@ -1,5 +1,10 @@
 use super::Ascii;
 
+/**
+ * Reader which only start/stops at valid utf8 starting bytes or the start and end of the string.
+ * It also returns always a valid ascii and each invalid underlying utf8 byte is shown as the ascii substitute.
+ * Such one can read valid utf8 and parse it when ascii characters are the only relevant token start- and endpoints.
+ */
 pub struct AsciiReader<'a> {
     bytes: &'a [u8],
     head: usize,
@@ -34,7 +39,7 @@ impl<'a> AsciiReader<'a> {
 
     /**
      * Returns the next char. If the next char is ascii, returns the ascii value. Otherwise it will return the Ascii::Substitute.
-     *
+     * The char is always a starting point of utf8. The Ascii::Substitute is only used for non-ascii chars.
      */
     pub fn next_ascii(&mut self) -> Option<Ascii> {
         loop {
@@ -58,12 +63,12 @@ impl<'a> AsciiReader<'a> {
 
     /**
      * Safety:
-     * This method should only be calles with correct starting bytes tail.
+     * This method should only be called with correct starting bytes tail.
      * All offset values returned by AsciiReader are valid values for tail.
      */
     pub unsafe fn slice_unchecked(&self, tail: usize) -> &'a str {
         // Safety: We only get valid str, self.head is always a valid starting point and tail must be valid by contract.
-        std::str::from_utf8_unchecked(&self.bytes[tail..self.head])
+        unsafe { std::str::from_utf8_unchecked(&self.bytes[tail..self.head]) }
     }
 
     pub fn slice(&self, tail: usize) -> Option<&'a str> {
@@ -73,6 +78,19 @@ impl<'a> AsciiReader<'a> {
         } else {
             None
         }
+    }
+
+    pub fn eof(&self) -> bool {
+        self.head >= self.bytes.len()
+    }
+
+    fn clamp(&mut self, head: usize) {
+        let mut offset = head as i64;
+        let dir = if self.head <= head { 1 } else { -1 };
+        while !self.starting_byte(offset as usize) && offset > 0 {
+            offset += dir;
+        }
+        self.head = offset as usize;
     }
 
     // /**
@@ -90,4 +108,30 @@ impl<'a> AsciiReader<'a> {
     //         false
     //     }
     // }
+}
+
+impl<'a> std::io::Seek for AsciiReader<'a> {
+    /**
+     * Seeking is done in bytes and clamped to the next starting byte of utf8. Panic might occur when seeking backwards.
+     */
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        let (base_pos, offset) = match pos {
+            std::io::SeekFrom::Start(n) => {
+                self.clamp(n as usize);
+                return Ok(self.head as u64);
+            }
+            std::io::SeekFrom::End(n) => (self.bytes.len() as u64, n),
+            std::io::SeekFrom::Current(n) => (self.head as u64, n),
+        };
+        match base_pos.checked_add_signed(offset) {
+            Some(n) => {
+                self.clamp(n as usize);
+                Ok(self.head as u64)
+            }
+            None => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid seek to a negative or overflowing position",
+            )),
+        }
+    }
 }

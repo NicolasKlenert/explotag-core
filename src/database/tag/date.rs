@@ -1,12 +1,12 @@
 use crate::database::{
+    SqlColumnAffinity, SqlColumnInformation,
     column::{ColumnSet, CreateSet, SqlColumn, ToSqlInsertionParam},
     parser::ParseError,
-    SqlColumnAffinity, SqlColumnInformation,
 };
 
-use super::{optionparse::OptionParseExt, FromRaw, ToRaw};
+use super::{FromRaw, ToRaw, optionparse::OptionParseExt};
 use bytemuck::{AnyBitPattern, NoUninit};
-use rusqlite::{types::FromSql, types::ToSqlOutput, ToSql};
+use rusqlite::{ToSql, types::FromSql, types::ToSqlOutput};
 use std::{fmt::Display, num::NonZeroU8, str::FromStr};
 use time::error::Parse;
 
@@ -215,8 +215,6 @@ impl ToSqlInsertionParam for Date {
     //     Self::new_optional(year, month, day).ok_or(ParseError::InvalidPayload)
     // }
 }
-
-impl Date {}
 
 mod tests {
     use super::*;

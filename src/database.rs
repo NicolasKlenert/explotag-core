@@ -1,9 +1,10 @@
 mod column;
-mod file;
-mod parser;
+pub mod file;
+mod folder;
+pub mod parser;
 mod query;
 mod statement;
-mod tag;
+pub mod tag;
 
 // Because creating own database is a lot of work, we use surrealDB for now!
 
@@ -19,14 +20,25 @@ use std::{
 
 use column::{CreateSet, SqlColumn, ToSqlInsertionParam};
 use file::{FileHash, FileId, FileModified};
-use parser::{insert::InsertionParser, ParseError};
-use query::{tag::TagQuery, Query};
-use statement::{delcat, join::JoinExt, BuildSQL, SqlStatement};
-use tag::{date::Date, manager::TagManager, none::NoPayload, Payload, PayloadType, Tag, TagId};
+use parser::{ParseError, insert::InsertionParser};
+use query::{Query, tag::TagQuery};
+use statement::{BuildSQL, SqlStatement, delcat, join::JoinExt};
+use tag::{
+    Payload, PayloadType, Tag, TagId, creator::CreatorId, date::Date, manager::CreatorManager,
+    manager::ManagerError, manager::TagManager, none::NoPayload,
+};
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
-use rusqlite::{fallible_iterator::FallibleIterator, Connection, OptionalExtension, ToSql};
+use rusqlite::{
+    Connection, ErrorCode, OptionalExtension, ToSql, fallible_iterator::FallibleIterator,
+};
 use time::error::Parse;
+
+use crate::{
+    database::tag::{integer::Integer, manager, score::Score, stringcontainer::StringContainer},
+    fm::FileManager,
+};
+use csv::{self, Writer};
 
 /**
  * This is different to SqlType, as null can not be an affinity
@@ -72,10 +84,7 @@ impl Database {
     /**
      * Connect to or create a new database with the given path as root
      */
-    pub fn open(folder: &Path) -> Result<Self, Box<dyn Error>> {
-        // create folder if necessary
-        std::fs::create_dir_all(folder)?;
-        let path = folder.join("explotag.db");
+    pub fn open(path: &Path) -> Result<Self, Box<dyn Error>> {
         let conn = Connection::open(path)?;
         // create tables if necessary
         let db = Database { conn };
@@ -83,6 +92,7 @@ impl Database {
         Ok(db)
     }
 
+    // TODO: can the result type be smaller?
     pub fn close(self) -> Result<(), (Self, Box<dyn Error>)> {
         self.conn
             .close()
@@ -103,17 +113,18 @@ impl Database {
     pub fn load_csv(&self, path: &Path) -> Result<Vec<FileId>, Box<dyn Error>> {
         // save all fileids created
         let mut created = Vec::new();
-        // read file and assume filename, tagname and payload
-        let lines = std::io::BufReader::new(File::open(path)?).lines();
-        for line in lines.map_while(Result::ok) {
-            let mut split = line.split(" ");
-            let Some(filename) = split.next() else {
-                return Ok(created);
+        // read csv
+        let mut reader = csv::Reader::from_path(path)?;
+        for record in reader.records() {
+            let record = record?;
+            let Some(filename) = record.get(0) else {
+                return Err("No filename found".into());
             };
-            let Some(tagname) = split.next() else {
-                return Err("Line ends abruptly".into());
+            let Some(tagname) = record.get(1) else {
+                return Err("No tagname found".into());
             };
-            let payload = match split.next() {
+            // TODO: Payload::from_str is NOT correct! -> the conversion might not be unique!
+            let payload = match record.get(2) {
                 Some(payload_string) => {
                     Payload::from_str(payload_string).map_err(|_| "Payload could not be parsed")?
                 }
@@ -122,40 +133,43 @@ impl Database {
 
             // check if filename exists, if not create
             let filehash = FileHash::from_str(filename);
+            // TODO: use upsert
             let fileid = self.get_fileid(filehash).unwrap_or_else(|| {
-                let id = self.insert_fileid(filehash);
+                let id = self.insert_fileid(filehash).expect("Database Error");
                 created.push(id);
                 id
             });
             // check if tag exists, if not create
-            let (tagid, payload_type) = self.get_tag(tagname).unwrap_or_else(|| {
-                (
-                    self.create_tag(tagname, payload.discriminant()),
-                    payload.discriminant(),
-                )
-            });
-            // check if payload types are congruent
-            if payload_type != payload.discriminant() {
-                return Err("Detected Payload Type does not coincide with Tag Type".into());
-            }
+            let tagid = self
+                .get_or_create(tagname, payload.discriminant())
+                .map_err(|_| {
+                    // TODO: map error for real
+                    <Box<dyn Error>>::from("Detected Payload Type does not coincide with Tag Type")
+                })?;
             // add tag
-            self.add_tag(fileid, tagid, &payload);
+            self.add_tag(fileid, tagid, &payload)
+                .map_err(|_| "Tag could not be added")?;
         }
+
+        // let lines = std::io::BufReader::new(File::open(path)?).lines();
+        // for line in lines.map_while(Result::ok) {
+        //     let mut split = line.split(" ");
+        // }
         Ok(created)
     }
 
     pub fn contains_csv(&self, path: &Path) -> Result<bool, Box<dyn Error>> {
         // check if all tags and payload exists like in the csv
-        let lines = std::io::BufReader::new(File::open(path)?).lines();
-        for line in lines.map_while(Result::ok) {
-            let mut split = line.split(" ");
-            let Some(filename) = split.next() else {
-                return Ok(true);
+        let mut reader = csv::Reader::from_path(path)?;
+        for record in reader.records() {
+            let record = record?;
+            let Some(filename) = record.get(0) else {
+                return Err("No filename found".into());
             };
-            let Some(tagname) = split.next() else {
-                return Err("Line ends abruptly".into());
+            let Some(tagname) = record.get(1) else {
+                return Err("No tagname found".into());
             };
-            let payload = match split.next() {
+            let payload = match record.get(2) {
                 Some(payload_string) => {
                     Payload::from_str(payload_string).map_err(|_| "Payload could not be parsed")?
                 }
@@ -166,7 +180,10 @@ impl Database {
             let filehash = FileHash::from_str(filename);
             let fileid = self.get_fileid(filehash).ok_or("Filename does not exist")?;
             // check if tag exists, if not error
-            let (tagid, payload_type) = self.get_tag(tagname).ok_or("Tagname does not exist")?;
+            let (tagid, payload_type) = self.get_tag(tagname).map_err(|err| match err {
+                ManagerError::NameAlreadyExists => "Tagname does not exist",
+                _ => "unexpected error occured",
+            })?;
             // check if payload types are congruent
             if payload_type != payload.discriminant() {
                 return Err("Detected Payload Type does not coincide with Tag Type".into());
@@ -179,121 +196,230 @@ impl Database {
         Ok(true)
     }
 
-    pub fn add_filepath(&self, path: &Path) -> std::io::Result<FileId> {
-        let filehash = FileHash::from_path(path)?;
-        let modified = FileModified::from_path(path)?;
-        let path_str = path.to_str().unwrap();
-        // insert file if it does not exist yet
-        let fileid = self
-            .get_fileid(filehash)
-            .unwrap_or_else(|| self.insert_fileid(filehash));
-        // insert path if it does not exist yet
-        self.insert_path(fileid, path_str, modified);
-        Ok(fileid)
-    }
+    // pub fn save_csv(&self, path: &Path) -> Result<(), Box<dyn Error>> {
+    //     let mut writer = csv::Writer::from_path(path)?;
+    //     // TODO: loading csv works with a shortcut, where the filename is just converted to a filehash.
+    //     // We instead want to work with the whole database and such also save all tables
+    //     // We however might not need this feature, so do some other stuff instead!
+    //     Ok(())
+    // }
 
-    /**
-     * Instead of moving the file to a specific directory (like add_file), we only watch it. This makes more sense in the beginning...
-     * I still have to think about what mode I want or how to interact between them...
-     */
-    pub fn watch_file(&self, path: &Path) -> std::io::Result<FileId> {
-        let filehash = FileHash::from_path(path)?;
-        if let Some(fileid) = self.get_fileid(filehash) {
-            // database already has some file with the filehash, check if we have the same file
-            if !file::same_content(path, &self.path_from_id(fileid))? {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    "Filehash exists for a different file!",
-                ))
-            } else {
-                Ok(fileid)
-            }
-        } else {
-            // create a new file
-            let fileid = self.insert_fileid(filehash);
-            self.insert_path(
-                fileid,
-                path.to_string_lossy(),
-                FileModified::from_path(path)?,
-            );
-            Ok(fileid)
-        }
-    }
+    // /**
+    //  * Instead of moving the file to a specific directory (like add_file), we only watch it. This makes more sense in the beginning...
+    //  * I still have to think about what mode I want or how to interact between them...
+    //  */
+    // pub fn watch_file(&self, path: &Path) -> std::io::Result<FileId> {
+    //     let filehash = FileHash::from_path(path)?;
+    //     if let Some(fileid) = self.get_fileid(filehash) {
+    //         // database already has some file with the filehash, check if we have the same file
+    //         if !file::same_content(path, &self.path_from_id(fileid))? {
+    //             Err(std::io::Error::new(
+    //                 std::io::ErrorKind::AlreadyExists,
+    //                 "Filehash exists for a different file!",
+    //             ))
+    //         } else {
+    //             Ok(fileid)
+    //         }
+    //     } else {
+    //         // create a new file
+    //         let fileid = self.insert_fileid(filehash);
+    //         self.add_path(
+    //             fileid,
+    //             path.to_string_lossy(),
+    //             FileModified::from_path(path)?,
+    //         );
+    //         Ok(fileid)
+    //     }
+    // }
 
-    /** Add a file to the database. Settings decide if we only move, move and softlink or copy the file.
-     * For now: only move. If the file already exists, the hash is the same and we check if both files are the same.
-     *
-     * Returns the id of the file OR None if a different file with the same hash exists (should basically never happen).
-     * It also returns None if if was not possible to add the file to the database or the hash could not be calculated.
-     * We might want to return Results later on to better tell the user what went wrong!
-     */
-    pub fn add_file(&self, path: &Path) -> std::io::Result<FileId> {
-        let filehash = FileHash::from_path(path)?;
-        if let Some(fileid) = self.get_fileid(filehash) {
-            // database already has some file with the filehash, check if we have the same file
-            if !file::same_content(path, &self.path_from_id(fileid))? {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    "Filehash exists for a different file!",
-                ))
-            } else {
-                Ok(fileid)
-            }
-        } else {
-            // move/copy the file if possible
-            let fileid = self.insert_fileid(filehash);
-            let filepath = self.path_from_id(fileid);
-            // TODO: instead of using the same_filesystem test, we can just try to rename and catch the errors
-            // TODO: we also do not make use of any settings
-            std::fs::rename(path, &filepath)?;
-            // same_filesystem does not work currently (as it must also function without the existence of a file)
-            // match same_filesystem(path, &filepath)? {
-            //     true => std::fs::rename(path, &filepath)?,
-            //     false => {
-            //         std::fs::copy(path, &filepath)?;
-            //     }
-            // };
-            Ok(fileid)
-        }
-    }
+    // /** Add a file to the database. Settings decide if we only move, move and softlink or copy the file.
+    //  * For now: only move. If the file already exists, the hash is the same and we check if both files are the same.
+    //  *
+    //  * Returns the id of the file OR None if a different file with the same hash exists (should basically never happen).
+    //  * It also returns None if if was not possible to add the file to the database or the hash could not be calculated.
+    //  * We might want to return Results later on to better tell the user what went wrong!
+    //  */
+    // pub fn add_file(&self, path: &Path) -> std::io::Result<FileId> {
+    //     let filehash = FileHash::from_path(path)?;
+    //     if let Some(fileid) = self.get_fileid(filehash) {
+    //         // database already has some file with the filehash, check if we have the same file
+    //         if !file::same_content(path, &self.path_from_id(fileid))? {
+    //             Err(std::io::Error::new(
+    //                 std::io::ErrorKind::AlreadyExists,
+    //                 "Filehash exists for a different file!",
+    //             ))
+    //         } else {
+    //             Ok(fileid)
+    //         }
+    //     } else {
+    //         // move/copy the file if possible
+    //         let fileid = self.insert_fileid(filehash);
+    //         let filepath = self.path_from_id(fileid);
+    //         // TODO: instead of using the same_filesystem test, we can just try to rename and catch the errors
+    //         // TODO: we also do not make use of any settings
+    //         std::fs::rename(path, &filepath)?;
+    //         // same_filesystem does not work currently (as it must also function without the existence of a file)
+    //         // match same_filesystem(path, &filepath)? {
+    //         //     true => std::fs::rename(path, &filepath)?,
+    //         //     false => {
+    //         //         std::fs::copy(path, &filepath)?;
+    //         //     }
+    //         // };
+    //         Ok(fileid)
+    //     }
+    // }
 
-    pub fn create_tag(&self, name: &str, payload_type: PayloadType) -> TagId {
+    pub fn create_tag(&self, name: &str, payload_type: PayloadType) -> Result<TagId, ManagerError> {
         self.conn
-            .prepare("INSERT INTO tag (name, type) VALUES (?1, ?2)")
+            .execute("BEGIN", ())
+            .map_err(|_| ManagerError::DatabaseError)?;
+        let res = self
+            .create_tag_unsafe(name, payload_type)
+            .inspect_err(|_| {
+                self.conn
+                    .execute("ROLLBACK", ())
+                    .expect("Error in ROLLBACK");
+            })?;
+        self.conn
+            .execute("COMMIT", ())
+            .map_err(|_| ManagerError::DatabaseError)?;
+        Ok(res)
+    }
+
+    fn create_tag_unsafe(
+        &self,
+        name: &str,
+        payload_type: PayloadType,
+    ) -> Result<TagId, ManagerError> {
+        let tag_id = self
+            .conn
+            .prepare("INSERT INTO tag (type, display) VALUES (?1, NULL)")
             .unwrap()
-            .insert((name, payload_type))
-            .expect("Error in create_tag")
-            .into()
+            .insert((payload_type,))
+            .map_err(|_| ManagerError::DatabaseError)?;
+        let alias_id = self
+            .conn
+            .prepare("INSERT INTO tagalias (tagid, name) VALUES (?1, ?2)")
+            .unwrap()
+            .insert((tag_id, name))
+            .map_err(|err| match err {
+                rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error {
+                        code: ErrorCode::ConstraintViolation,
+                        extended_code: _,
+                    },
+                    _,
+                ) => ManagerError::NameAlreadyExists,
+                _ => ManagerError::DatabaseError,
+            })?;
+        self.conn
+            .prepare("UPDATE tag SET display = ?1 WHERE id = ?2")
+            .unwrap()
+            .execute((alias_id, tag_id))
+            .map_err(|_| ManagerError::DatabaseError)?;
+        self.conn
+            .execute("COMMIT", ())
+            .map_err(|_| ManagerError::DatabaseError)?;
+        Ok(tag_id.into())
     }
 
-    pub fn get_tag(&self, name: &str) -> Option<(TagId, PayloadType)> {
+    pub fn get_tag(&self, name: &str) -> Result<(TagId, PayloadType), ManagerError> {
         self.conn
-            .prepare("SELECT id, type FROM tag WHERE name = ?1 LIMIT 1")
+            .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")
             .unwrap()
             .query_row((name,), |row| Ok((row.get("id")?, row.get("type")?)))
-            .optional()
-            .expect("Error in get_tag")
+            .map_err(|err|{
+                match err {
+                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
+                    _ => ManagerError::DatabaseError,
+                }
+            })
     }
 
-    pub fn get_name(&self, id: TagId) -> String {
-        // Box<str> might be smarter than String
+    pub fn get_name(&self, id: TagId) -> Result<String, ManagerError> {
         self.conn
-            .prepare("SELECT name FROM tag WHERE id = ?1 LIMIT 1")
+            .prepare("SELECT ta.name FROM tagalias ta JOIN tag t ON ta.id = t.display WHERE t.id = ?1 LIMIT 1")
             .unwrap()
             .query_row((id,), |row| row.get("name"))
-            .expect("Error in get_name")
+            .map_err(|err| {
+                match err {
+                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
+                    _ => ManagerError::DatabaseError,
+                }
+            })
     }
+
+    pub fn add_string_tag(
+        &self,
+        file: FileId,
+        tag: &str,
+        payload: &Payload,
+    ) -> Result<(), ManagerError> {
+        let (tagid, payload_type) = <Self as TagManager>::get(self, tag)?;
+        if payload_type != payload.discriminant() {
+            return Err(ManagerError::IncongruentUpdate);
+        }
+        // how to: payload_string to payload (for example in creator)
+        // IDEA: Everything which must be converted from a STRING -> ID is its own type. Payloads have to versions.
+        // The conversion is done by some manager. We could even save for each of them which kind of messenger we need.
+        // Basically the STRING -> ID Idiom is its own type (well 2 types actually) [NamedT, IDT]
+        // Instead of having tag and payload seperatly we have NamedTag and DataTag.
+        // NamedTag consists of NamedPayload and DataTag of DataPayload.
+        self.add_tag(file, tagid, payload)
+    }
+
+    // pub fn add_string_tag_with_string_payload(
+    //     &self,
+    //     file: FileId,
+    //     tag: &str,
+    //     payload: &str,
+    // ) -> Result<(), ManagerError> {
+    //     let (tagid, payload_type) = <Self as TagManager>::get(self, tag)?;
+    //     match payload_type {
+    //         PayloadType::None => {
+    //             if !payload.is_empty() {
+    //                 return Err(ManagerError::IncongruentUpdate);
+    //             } else {
+    //                 self.add_tag_generic(file, tagid, &NoPayload::new());
+    //             }
+    //         }
+    //         PayloadType::Score => self.add_tag_generic(
+    //             file,
+    //             tagid,
+    //             &payload
+    //                 .parse::<Score>()
+    //                 .map_err(|_| ManagerError::InvalidPayload)?,
+    //         ),
+    //         PayloadType::Date => self.add_tag_generic(
+    //             file,
+    //             tagid,
+    //             &payload
+    //                 .parse::<Date>()
+    //                 .map_err(|_| ManagerError::InvalidPayload)?,
+    //         ),
+    //         PayloadType::Time => todo!(),
+    //         PayloadType::DateTime => todo!(),
+    //         PayloadType::Creator => {
+    //             let creatorid = <Self as CreatorManager>::get(self, payload)?;
+    //             self.add_tag_generic(file, tagid, &CreatorTag::new(creatorid))
+    //         }
+    //     }
+    //     Ok(())
+    // }
 
     /**
      * Adds the given tag. If the tag already exists, payload gets updated!
      */
-    pub fn add_tag(&self, file: FileId, tag: TagId, payload: &Payload) {
+    pub fn add_tag(&self, file: FileId, tag: TagId, payload: &Payload) -> Result<(), ManagerError> {
         match payload {
-            Payload::None(empty) => self.add_tag_generic(file, tag, empty),
-            Payload::Score(score) => todo!(),
-            Payload::Date(date) => self.add_tag_generic(file, tag, date),
-            Payload::Time(time) => todo!(),
-            Payload::DateTime(date_time) => todo!(),
+            Payload::None(val) => self.add_tag_generic(file, tag, val),
+            Payload::Integer(val) => self.add_tag_generic(file, tag, val),
+            Payload::Score(val) => self.add_tag_generic(file, tag, val),
+            Payload::String(val) => self.add_tag_generic(file, tag, val),
+            Payload::Date(val) => self.add_tag_generic(file, tag, val),
+            Payload::Time(val) => self.add_tag_generic(file, tag, val),
+            Payload::DateTime(val) => self.add_tag_generic(file, tag, val),
+            Payload::Creator(val) => self.add_tag_generic(file, tag, val),
         }
     }
 
@@ -312,7 +438,12 @@ impl Database {
     /**
      * Momentary method. We can probably improve this and for example use the colums.upsert() method
      */
-    fn add_tag_generic<T: ToSqlInsertionParam>(&self, file: FileId, tag: TagId, value: &T) {
+    fn add_tag_generic<T: ToSqlInsertionParam>(
+        &self,
+        file: FileId,
+        tag: TagId,
+        value: &T,
+    ) -> Result<(), ManagerError> {
         let vars = Self::repeat_vars(T::columns().len() + 2);
         //ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid
         let mut sql = format!(
@@ -357,13 +488,17 @@ impl Database {
             cnt += 1;
         }
         stmt.raw_execute().expect("Error in add_tag");
+        Ok(())
     }
 
     /**
      * Return all files queried.
      */
     pub fn query(&self, query: &str) -> Result<Vec<FileId>, ParseError> {
-        let query = Query::parse(self, query)?;
+        let query = Query::parse(query)
+            .resolve(self, self)
+            .normalize()
+            .sqlable();
         Ok(self.query_raw(&query))
     }
 
@@ -384,7 +519,7 @@ impl Database {
     }
 
     /**
-     * Give all files in the given directory all tags given by insert.
+     * Give all files in the given directory all tags given by insert. And give Schwori a kiss.
      */
     pub fn insert(&self, dir: &str, insert: &str) -> Result<(), ParseError> {
         //TODO: do now allow dir string and insert string. Instead parsing and resolving should be done outside!
@@ -472,7 +607,7 @@ impl Database {
         s
     }
 
-    fn get_fileid(&self, filehash: FileHash) -> Option<FileId> {
+    pub fn get_fileid(&self, filehash: FileHash) -> Option<FileId> {
         self.conn
             .prepare("SELECT id FROM file WHERE hash=?1")
             .unwrap()
@@ -493,22 +628,86 @@ impl Database {
     }
 
     /** Create a new file entry. */
-    fn insert_fileid(&self, filehash: FileHash) -> FileId {
+    fn insert_fileid(&self, filehash: FileHash) -> Result<FileId, ManagerError> {
         self.conn
             .prepare("INSERT INTO file (hash) VALUES (?1)")
             .unwrap()
             .insert((filehash,))
-            .expect("Error in insert_fileid")
-            .into()
+            .map(|val| val.into())
+            .map_err(|_| ManagerError::DatabaseError)
+    }
+
+    pub fn insert_file<P: AsRef<str>>(
+        &self,
+        filehash: FileHash,
+        path: P,
+        modified: FileModified,
+    ) -> Result<FileId, ManagerError> {
+        self.conn
+            .execute("BEGIN", ())
+            .map_err(|_| ManagerError::DatabaseError)?;
+        let res = self
+            .insert_file_unsafe(filehash, path, modified)
+            .inspect_err(|_| {
+                self.conn
+                    .execute("ROLLBACK", ())
+                    .expect("Error in ROLLBACK");
+            })?;
+        self.conn
+            .execute("COMMIT", ())
+            .map_err(|_| ManagerError::DatabaseError)?;
+        Ok(res)
+    }
+
+    fn insert_file_unsafe<P: AsRef<str>>(
+        &self,
+        filehash: FileHash,
+        path: P,
+        modified: FileModified,
+    ) -> Result<FileId, ManagerError> {
+        let id = self.insert_fileid(filehash)?;
+        self.add_filepath(id, path, modified);
+        Ok(id)
     }
 
     /** Upsert fileid given unique path */
-    fn insert_path<P: AsRef<str>>(&self, id: FileId, path: P, modified: FileModified) {
+    pub fn add_filepath<P: AsRef<str>>(
+        &self,
+        id: FileId,
+        path: P,
+        modified: FileModified,
+    ) -> Result<(), ManagerError> {
         self.conn
             .prepare("INSERT INTO filepath (fileid, path, modified) VALUES (?1,?2, ?3) ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid, modified = ?3")
             .unwrap()
-            .insert((id, path.as_ref(), modified))
-            .expect("Error in insert_path");
+            .execute((id, path.as_ref(), modified))
+            .map(|_| ())
+            .map_err(|_| ManagerError::DatabaseError)
+    }
+
+    pub fn get_filehash(&self, id: FileId) -> Result<FileHash, ManagerError> {
+        self.conn
+            .prepare("SELECT hash FROM file WHERE id=?1")
+            .unwrap()
+            .query_row((id,), |row| row.get("hash"))
+            .map_err(|err| match err {
+                rusqlite::Error::QueryReturnedNoRows => ManagerError::InvalidID,
+                _ => ManagerError::DatabaseError,
+            })
+    }
+
+    pub fn get_filepaths(&self, id: FileId) -> Result<Vec<PathBuf>, ManagerError> {
+        self.conn
+            .prepare("SELECT path FROM filepath WHERE fileid=?1")
+            .unwrap()
+            .query_map((id,), |row| row.get::<_, String>(0))
+            .map_err(|_| ManagerError::DatabaseError)?
+            .map(|res| match res {
+                // PathBuf from string is infallible
+                Ok(s) => Ok(PathBuf::from_str(&s).unwrap()),
+                Err(_) => Err(ManagerError::DatabaseError),
+            })
+            .collect()
     }
 
     /**
@@ -534,16 +733,18 @@ impl Database {
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS tag (
                 id          INTEGER PRIMARY KEY,
-                name        TEXT UNIQUE,
+                display     INTEGER UNIQUE,
                 type        INTEGER NOT NULL
             )",
             (),
+            //                FOREIGN KEY (id, display) REFERENCES tagalias (tagid, id)
         )?;
 
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS tagalias (
+                id          INTEGER PRIMARY KEY,
                 tagid       INTEGER NOT NULL,
-                name        TEXT,
+                name        TEXT UNIQUE,
                 FOREIGN KEY (tagid) REFERENCES tag (id)
             )",
             (),
@@ -559,9 +760,33 @@ impl Database {
             (),
         )?;
 
+        // Creators are specialized entities which tags can refer to!
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS creator (
+                id          INTEGER PRIMARY KEY,
+                display     INTEGER UNIQUE,
+                FOREIGN KEY (display) REFERENCES creatoralias (id)
+            )",
+            (),
+        )?;
+
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS creatoralias (
+                id          INTEGER PRIMARY KEY,
+                creatorid   INTEGER NOT NULL,
+                name        TEXT,
+                domain      TEXT,
+                FOREIGN KEY (creatorid) REFERENCES creator (id)
+            )",
+            (),
+        )?;
+
         // Create tables for each data type
         self.create_table::<NoPayload>()?;
         self.create_table::<Date>()?;
+        self.create_table::<Integer>()?;
+        self.create_table::<StringContainer>()?;
+        self.create_table::<CreatorId>()?;
 
         Ok(())
     }
@@ -615,40 +840,133 @@ impl Database {
 }
 
 impl TagManager for Database {
-    fn get(&self, name: &str) -> Option<(TagId, PayloadType)> {
+    fn get(&self, name: &str) -> Result<(TagId, PayloadType), ManagerError> {
         self.get_tag(name)
     }
-    fn get_name(&self, id: TagId) -> String {
+    fn get_name(&self, id: TagId) -> Result<String, ManagerError> {
         self.get_name(id)
     }
-    fn create(&self, name: &str, payload_type: PayloadType) -> TagId {
+    fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, ManagerError> {
         self.create_tag(name, payload_type)
     }
-    fn delete(&self, id: TagId) {
+    fn delete(&self, id: TagId) -> Result<(), ManagerError> {
         todo!()
+    }
+    fn alias(&self, id: TagId, name: &str) -> Result<(), ManagerError> {
+        todo!()
+    }
+}
+
+impl CreatorManager for Database {
+    fn get(&self, name: &str) -> manager::Result<CreatorId> {
+        self.conn
+            .prepare("SELECT c.id FROM creatoralias ca JOIN creator c ON c.id = ca.creatorid WHERE ca.name = ?1 LIMIT 1")
+            .unwrap()
+            .query_row((name,), |row| row.get("id"))
+            .map_err(|err|{
+                match err {
+                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
+                    _ => ManagerError::DatabaseError,
+                }
+            })
+    }
+
+    fn get_with_domain(&self, name: &str, domain: &str) -> manager::Result<CreatorId> {
+        self.conn
+            .prepare("SELECT c.id FROM creatoralias ca JOIN creator c ON c.id = ca.creatorid WHERE ca.name = ?1 AND ca.domain = ?2 LIMIT 1")
+            .unwrap()
+            .query_row((name, domain), |row| row.get("id"))
+            .map_err(|err|{
+                match err {
+                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
+                    _ => ManagerError::DatabaseError,
+                }
+            })
+    }
+
+    fn get_name(&self, id: CreatorId) -> manager::Result<String> {
+        self.conn
+            .prepare("SELECT ca.name FROM creatoralias ca JOIN creator c ON ca.id = c.display WHERE c.id = ?1 LIMIT 1")
+            .unwrap()
+            .query_row((id,), |row| row.get("name"))
+            .map_err(|err| {
+                match err {
+                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
+                    _ => ManagerError::DatabaseError,
+                }
+            })
+    }
+
+    fn create(&self, name: &str, domain: &str) -> manager::Result<CreatorId> {
+        if self.conn
+            .prepare("SELECT 1 FROM creatoralias ca JOIN creator c ON ca.id = c.display WHERE ca.name = ?1 LIMIT 1")
+            .unwrap()
+            .exists((name,))
+            .map_err(|_| ManagerError::DatabaseError)? {
+                return Err(ManagerError::NameAlreadyExists);
+            }
+        self.conn
+            .execute("BEGIN", ())
+            .map_err(|_| ManagerError::DatabaseError)?;
+        let creator_id = self
+            .conn
+            .prepare("INSERT INTO creator (display) VALUES (NULL)")
+            .unwrap()
+            .insert(())
+            .map_err(|_| ManagerError::DatabaseError)?;
+        let alias_id = self
+            .conn
+            .prepare("INSERT INTO creatoralias (creatorid, name, domain) VALUES (?1, ?2, ?3)")
+            .unwrap()
+            .insert((creator_id, name, domain))
+            .map_err(|err| match err {
+                rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error {
+                        code: ErrorCode::ConstraintViolation,
+                        extended_code: _,
+                    },
+                    _,
+                ) => ManagerError::NameAlreadyExists,
+                _ => ManagerError::DatabaseError,
+            })
+            .inspect_err(|_| {
+                self.conn
+                    .execute("ROLLBACK", ())
+                    .expect("Error in ROLLBACK");
+            })?;
+        self.conn
+            .prepare("UPDATE creator SET display = ?1 WHERE id = ?2")
+            .unwrap()
+            .execute((alias_id, creator_id))
+            .map_err(|_| ManagerError::DatabaseError)?;
+        self.conn
+            .execute("COMMIT", ())
+            .map_err(|_| ManagerError::DatabaseError)?;
+        Ok(creator_id.into())
+    }
+
+    fn alias(&self, id: CreatorId, name: &str, domain: &str) -> manager::Result<()> {
+        self.conn
+            .prepare("INSERT INTO creatoralias (creatorid, name, domain) VALUES (?1, ?2, ?3)")
+            .unwrap()
+            .insert((id, name, domain))
+            .map_err(|_| ManagerError::DatabaseError)?;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::test_file;
-
     use super::*;
-
-    #[test]
-    fn database_create_tags() {
-        let db = Database::dummy().expect("Error while creating DB");
-        let tagid1 = db.create_tag("Tag1", PayloadType::None);
-        let tagid2 = db.create_tag("Tag2", PayloadType::Score);
-        assert_eq!(db.get_tag("Tag1"), Some((tagid1, PayloadType::None)));
-        assert_eq!(db.get_tag("Tag2"), Some((tagid2, PayloadType::Score)));
-        assert_eq!(db.get_tag("NoTagName"), None);
-    }
+    use crate::database::tag::manager::tests::{test_creator_manager, test_tag_manager};
+    use crate::test_file;
 
     #[test]
     fn database_fileids() {
         let db = Database::dummy().expect("Error while creating DB");
-        let fileid = db.insert_fileid(FileHash::from_raw(0u128));
+        let fileid = db
+            .insert_fileid(FileHash::from_raw(0u128))
+            .expect("should work");
 
         assert_eq!(db.get_fileid(FileHash::from_raw(0u128)), Some(fileid));
         assert_eq!(db.get_fileid(FileHash::from_raw(1u128)), None);
@@ -680,18 +998,19 @@ mod tests {
         let db = Database::dummy().unwrap();
         db.load_csv(test_file!("db.csv"))
             .expect("loading db.csv should work");
-        assert!(db
-            .contains_csv(test_file!("db.csv"))
-            .expect("Checking CSV should work"));
+        assert!(
+            db.contains_csv(test_file!("db.csv"))
+                .expect("Checking CSV should work")
+        );
     }
 
     #[test]
     fn database_add_tag() {
         let db = Database::dummy().unwrap();
-        let file1 = db.insert_fileid(FileHash::from_str("file1"));
-        let file2 = db.insert_fileid(FileHash::from_str("file2"));
-        let tag1 = db.create_tag("tag1", PayloadType::None);
-        let tag2 = db.create_tag("tag2", PayloadType::Date);
+        let file1 = db.insert_fileid(FileHash::from_str("file1")).expect("test");
+        let file2 = db.insert_fileid(FileHash::from_str("file2")).expect("test");
+        let tag1 = db.create_tag("tag1", PayloadType::None).unwrap();
+        let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
         let payload1 = Payload::None(NoPayload::new());
         let payload2 = Payload::Date(Date::new(2024, 1, 1).unwrap());
         db.add_tag(file1, tag1, &payload1);
@@ -706,9 +1025,9 @@ mod tests {
     #[test]
     fn database_get_tags() {
         let db = Database::dummy().unwrap();
-        let file1 = db.insert_fileid(FileHash::from_str("file1"));
-        let tag1 = db.create_tag("tag1", PayloadType::None);
-        let tag2 = db.create_tag("tag2", PayloadType::Date);
+        let file1 = db.insert_fileid(FileHash::from_str("file1")).expect("test");
+        let tag1 = db.create_tag("tag1", PayloadType::None).unwrap();
+        let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
         let payload1 = Payload::None(NoPayload::new());
         let payload2 = Payload::Date(Date::new(2024, 1, 1).unwrap());
         db.add_tag(file1, tag1, &payload1);
@@ -742,6 +1061,12 @@ mod tests {
 
     #[test]
     fn database_file_paths() {
+        //TODO: we should use only one function: given path and hash, we should update the database -> create new fileid or add the path to an old one
+        // but what if hash is the same but the images aren't? -> we would need to check that and panic(?) accordingly
+        // what to do api wise: given path, we check if the image is the same as the one already on the database
+        // if not and hashes are different --> add it to the database
+        // if not and hashes are the same --> error!
+        // --> we want to differentiate between sql commands and the database of the app as a whole. Such, we want a SQLDatabase object (which implements tagmanager etc.)
         let db = Database::dummy().unwrap();
         let created = db
             .load_csv(test_file!("db.csv"))
@@ -755,7 +1080,8 @@ mod tests {
             "Tmp/test5.jpg",
         ];
         for (index, &file) in created.iter().enumerate() {
-            db.insert_path(file, paths[index], FileModified::from_unix_seconds(1234567));
+            db.add_filepath(file, paths[index], FileModified::from_unix_seconds(1234567))
+                .expect("no error");
         }
         let dir = "tmp";
         let expected = created
@@ -770,5 +1096,23 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(db.get_fileids_from_path(dir), expected);
+    }
+
+    #[test]
+    fn test_database_as_tagmanager() {
+        let db = Database::dummy().unwrap();
+        test_tag_manager(&db);
+    }
+
+    #[test]
+    fn test_database_as_creatormanager() {
+        let db = Database::dummy().unwrap();
+        test_creator_manager(&db);
+    }
+
+    #[test]
+    fn test_add_stringified_tag() {
+        let db = Database::dummy().unwrap();
+        //TODO: check if we can add the tags
     }
 }
