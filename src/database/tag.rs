@@ -15,7 +15,10 @@ use score::Score;
 use time::Time;
 
 use crate::database::tag::{
-    creator::CreatorId, integer::Integer, stringcontainer::StringContainer,
+    creator::CreatorId,
+    integer::Integer,
+    manager::{CreatorManager, ManagerError},
+    stringcontainer::StringContainer,
 };
 
 use super::statement::SqlStatement;
@@ -58,24 +61,25 @@ impl Tag {
     // }
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct NamedTag {
     //PERF: we might want to use SmartString
-    pub tag: String,
-    pub payload: Payload,
+    pub tagname: String,
+    pub payload: NamedPayload,
 }
 
 impl NamedTag {
-    pub fn new(tag: String, payload: Payload) -> Self {
-        Self { tag, payload }
+    pub fn new(tagname: String, payload: NamedPayload) -> Self {
+        Self { tagname, payload }
     }
 }
 
 impl Display for NamedTag {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         if self.payload.discriminant() == PayloadType::None {
-            write!(f, "{}", self.tag)
+            write!(f, "{}", self.tagname)
         } else {
-            write!(f, "{} = {}", self.tag, self.payload)
+            write!(f, "{} = {}", self.tagname, self.payload)
         }
     }
 }
@@ -132,6 +136,7 @@ pub enum Payload {
     Creator(CreatorId),
 }
 
+#[derive(Debug, PartialEq, Eq, Clone, serde::Serialize, serde::Deserialize)]
 pub enum NamedPayload {
     None(NoPayload),
     Integer(Integer),
@@ -334,6 +339,38 @@ impl NamedPayload {
             NamedPayload::DateTime(_) => PayloadType::DateTime,
             NamedPayload::Creator(_) => PayloadType::Creator,
         }
+    }
+
+    pub fn resolve<T: CreatorManager>(self, mng: &T) -> Result<Payload, ManagerError> {
+        Ok(match self {
+            NamedPayload::None(val) => Payload::None(val),
+            NamedPayload::Integer(val) => Payload::Integer(val),
+            NamedPayload::Score(val) => Payload::Score(val),
+            NamedPayload::String(val) => Payload::String(val),
+            NamedPayload::Date(val) => Payload::Date(val),
+            NamedPayload::Time(val) => Payload::Time(val),
+            NamedPayload::DateTime(val) => Payload::DateTime(val),
+            NamedPayload::Creator(val) => Payload::Creator(mng.get(&val)?),
+        })
+    }
+
+    pub fn upsert<T: CreatorManager>(
+        self,
+        mng: &T,
+        default_creator_domain: &str,
+    ) -> Result<Payload, ManagerError> {
+        Ok(match self {
+            NamedPayload::None(val) => Payload::None(val),
+            NamedPayload::Integer(val) => Payload::Integer(val),
+            NamedPayload::Score(val) => Payload::Score(val),
+            NamedPayload::String(val) => Payload::String(val),
+            NamedPayload::Date(val) => Payload::Date(val),
+            NamedPayload::Time(val) => Payload::Time(val),
+            NamedPayload::DateTime(val) => Payload::DateTime(val),
+            NamedPayload::Creator(val) => {
+                Payload::Creator(mng.get_or_create(&val, default_creator_domain)?)
+            }
+        })
     }
 }
 

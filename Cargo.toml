@@ -26,6 +26,7 @@ bytemuck = { version = "1.22", features = ["derive"] } # decode/encode tags
 smartstring = "1.0.1" # string optimization
 smallvec = "1.14"     # vector optimization
 csv = "1.4.0"         # csv reading and saving
+image = "0.25.9"      # resizing for thumbnails
 
 [dev-dependencies]
 tempfile = "3.17" # create temp file and directories

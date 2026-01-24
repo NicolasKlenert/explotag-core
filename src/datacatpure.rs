@@ -11,7 +11,7 @@ use serde::ser::SerializeStruct;
 
 use crate::constants::{MAX_BYTES_TEMPLATE, MAX_FALLBACKS_PER_INSERTION, MAX_INSERTIONS_PER_RULE};
 use crate::database::parser::Span;
-use crate::database::tag::{Payload, PayloadType};
+use crate::database::tag::{NamedTag, Payload, PayloadType};
 
 use crate::database::parser::ascii::Ascii;
 use crate::database::parser::ascii::seeker::AsciiSeeker;
@@ -466,24 +466,17 @@ impl DataCaptureRule {
     /**
      * Returns Some(Tagname, Payload) IFF capture rules matches
      */
-    pub fn extract(
-        &self,
-        path: &str,
-    ) -> Result<Option<(String, String, PayloadType)>, DataCaptureRuleError> {
+    pub fn extract(&self, path: &str) -> Result<Option<NamedTag>, DataCaptureRuleError> {
         let Some(captures) = self.regex.captures(path) else {
             return Ok(None);
         };
         let tagname = self.tagname.interpolate(&captures)?;
         let payload_string = self.payload.interpolate(&captures)?;
-        // let payload = self
-        //     .payload_type
-        //     .parse(&payload_string)
-        //     .map_err(|_| DataCaptureRuleError::InvalidPayload)?;
-        Ok(Some((
-            tagname.to_owned(),
-            payload_string.to_owned(),
-            self.payload_type,
-        )))
+        let payload = self
+            .payload_type
+            .parse(&payload_string)
+            .map_err(|_| DataCaptureRuleError::InvalidPayload)?;
+        Ok(Some(NamedTag { tagname, payload }))
     }
 }
 

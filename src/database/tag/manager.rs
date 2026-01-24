@@ -143,6 +143,10 @@ pub trait CreatorManager {
      */
     fn alias(&self, id: CreatorId, name: &str, domain: &str) -> Result<()>;
     // TODO: remove alias, delete creator
+
+    fn get_or_create(&self, name: &str, domain: &str) -> Result<CreatorId> {
+        self.get(name).or_else(|_| self.create(name, domain))
+    }
 }
 
 // for each tagid, we want to save the name and domain (or default)

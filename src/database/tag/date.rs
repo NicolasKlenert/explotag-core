@@ -13,7 +13,19 @@ use time::error::Parse;
 /**
  * Date with some specific rules: a 0 for month or day means that the month or date is unknown and should not be searched.
  */
-#[derive(NoUninit, AnyBitPattern, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    NoUninit,
+    AnyBitPattern,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[repr(C)]
 pub struct Date {
     year: u16,

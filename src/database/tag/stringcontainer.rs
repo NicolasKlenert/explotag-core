@@ -10,7 +10,7 @@ use std::{fmt::Display, num::ParseIntError, str::FromStr};
 /**
  * Unsigned integer values. Mostly used for external ids or a simple score system.
  */
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[repr(C)]
 pub struct StringContainer {
     value: String,

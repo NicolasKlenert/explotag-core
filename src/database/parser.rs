@@ -1,5 +1,5 @@
 pub mod ascii;
-pub mod insert;
+// pub mod insert;
 pub mod lexer;
 pub mod query;
 

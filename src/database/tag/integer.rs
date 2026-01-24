@@ -10,7 +10,19 @@ use std::{fmt::Display, num::ParseIntError, str::FromStr};
 /**
  * Unsigned integer values. Mostly used for external ids or a simple score system.
  */
-#[derive(NoUninit, AnyBitPattern, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    NoUninit,
+    AnyBitPattern,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[repr(C)]
 pub struct Integer {
     value: u64,

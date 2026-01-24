@@ -8,7 +8,18 @@ use bytemuck::{AnyBitPattern, NoUninit};
 use rusqlite::types::ToSqlOutput;
 use std::str::FromStr;
 
-#[derive(NoUninit, AnyBitPattern, Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[derive(
+    NoUninit,
+    AnyBitPattern,
+    Clone,
+    Copy,
+    Default,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[repr(C)]
 pub struct NoPayload {}
 

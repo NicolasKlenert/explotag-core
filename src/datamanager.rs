@@ -1,12 +1,15 @@
-use std::{error::Error, path::Path};
+use std::{
+    error::Error,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     database::{
         Database,
         file::{FileHash, FileId, FileModified},
-        tag::manager::ManagerError,
+        tag::{NamedTag, manager::ManagerError},
     },
-    datacatpure::DataCaptureRule,
+    datacatpure::{DataCaptureRule, DataCaptureRuleError},
     fm::FileManager,
 };
 
@@ -25,6 +28,19 @@ impl std::fmt::Display for DataError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         todo!()
     }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileData {
+    id: FileId,
+    // the path to the image (inside the app)
+    path: PathBuf,
+    thumbnail: Option<PathBuf>,
+    // if the image was already found
+    duplicate: bool,
+    // extracted tags
+    tags: Vec<(usize, NamedTag)>,
 }
 
 #[derive(Debug)]
@@ -62,10 +78,12 @@ impl DataManager {
     }
 
     /**
+     * DEPRECATED
+     *
      * Add the file to the watch list, but do not move the file. This makes sense if we want to register the image prior.
      * This method might create issues if the registered file or the path to it changes.
      */
-    pub fn add_file(&self, path: &Path) -> Result<FileId, DataError> {
+    pub fn watch_file(&self, path: &Path) -> Result<FileId, DataError> {
         let hash = FileHash::from_path(path).map_err(|_| DataError::IOError)?;
         let modified = FileModified::from_path(path).map_err(|_| DataError::IOError)?;
         let path_str = path.to_str().ok_or(DataError::InvalidFilepath)?;
@@ -75,17 +93,12 @@ impl DataManager {
                 .get_filepaths(fileid)
                 .map_err(|_| DataError::DBError)?;
             // check if files are the same (we check only with the first known occurence of the file)
-            let other_path = paths
-                .into_iter()
-                .find_map(|path| {
-                    if FileHash::from_path(&path).is_ok() {
-                        Some(path)
-                    } else {
-                        None
-                    }
-                })
-                .ok_or(DataError::HashCollision)?;
-            if !self.fm.compare_external_files(path, &other_path) {
+            let (fails, other_path) = self.fm.check_file_hash(&paths, hash);
+            // remove fails
+            self.db.remove_filepaths(fileid, &fails);
+            if let Some(other_path) = other_path
+                && !self.fm.compare_external_files(path, other_path)
+            {
                 return Err(DataError::HashCollision);
             }
             // add file path
@@ -104,21 +117,17 @@ impl DataManager {
     }
 
     /**
-     * Add the file to the manager
-     *
-     * TODO: CaptureRules are kinda okay but collections are not that rigid.
-     * TODO: Instead, we want to register images and add tags WITHOUT moving them!
-     * TODO: For that, we just assume that hashes are unique! (we do not compare files)
+     * Add the file to the manager. This also includes all necessary things like thumbnails.
      */
     pub fn take_file_with_rules(
         &self,
         path: &Path,
         rules: &[DataCaptureRule],
-    ) -> Result<(), DataError> {
+    ) -> Result<FileData, DataError> {
         let hash = FileHash::from_path(path).map_err(|_| DataError::IOError)?;
         let modified = FileModified::from_path(path).map_err(|_| DataError::IOError)?;
         let path_str = path.to_str().ok_or(DataError::InvalidFilepath)?;
-        if let Some(fileid) = self.db.get_fileid(hash) {
+        let (fileid, duplicate) = if let Some(fileid) = self.db.get_fileid(hash) {
             // check if files are the same
             if !self.fm.compare_files(path, hash) {
                 return Err(DataError::HashCollision);
@@ -127,22 +136,30 @@ impl DataManager {
             self.db
                 .add_filepath(fileid, path_str, modified)
                 .map_err(|_| DataError::DBError)?;
-            // add tags corresponding to file paths
-            self.add_extracted_tags(fileid, path, rules)?;
             // delete file (as it is a duplicate)
             self.fm.delete_file(path);
+            (fileid, true)
         } else {
             // inserts file and path
             let fileid = self
                 .db
                 .insert_file(hash, path_str, modified)
                 .map_err(|_| DataError::DBError)?;
-            // add tags corresponding to file paths
-            self.add_extracted_tags(fileid, path, rules)?;
             // move file
-            self.fm.take_file(path, hash);
-        }
-        Ok(())
+            self.fm
+                .take_file(path, hash)
+                .map_err(|_| DataError::IOError)?;
+            (fileid, false)
+        };
+        // add tags corresponding to file paths (also we CAN check for file signatures: https://en.wikipedia.org/wiki/List_of_file_signatures)
+        let tags = self.add_extracted_tags(fileid, path, rules)?;
+        Ok(FileData {
+            id: fileid,
+            path: (),
+            thumbnail: (),
+            duplicate,
+            tags,
+        })
     }
 
     fn add_extracted_tags(
@@ -150,14 +167,34 @@ impl DataManager {
         id: FileId,
         path: &Path,
         rules: &[DataCaptureRule],
-    ) -> Result<(), DataError> {
-        for rule in rules {
-            if let Some((tagname, payload, kind)) = rule
+    ) -> Result<Vec<(usize, NamedTag)>, DataError> {
+        let mut extractions = Vec::new();
+        for (index, rule) in rules.iter().enumerate() {
+            if let Some(tag) = rule
                 .extract(path.to_str().ok_or(DataError::InvalidFilepath)?)
-                .map_err(|_| DataError::InvalidCaptureRule)?
+                .map_err(|err| match err {
+                    DataCaptureRuleError::Unknown
+                    | DataCaptureRuleError::SyntaxError
+                    | DataCaptureRuleError::TooSlow
+                    | DataCaptureRuleError::MaxLengthExceeded
+                    | DataCaptureRuleError::MaxInsertionsExceeded
+                    | DataCaptureRuleError::CaptureNotFound
+                    | DataCaptureRuleError::CaptureParseError => DataError::InvalidCaptureRule,
+                    DataCaptureRuleError::InvalidPayloadType
+                    | DataCaptureRuleError::InvalidPayload => DataError::InvalidPayload,
+                })?
             {
+                let tagid = self
+                    .db
+                    .upsert_tag(&tag.tagname, tag.payload.discriminant())
+                    .map_err(|_| DataError::DBError)?;
+                let payload = self
+                    .db
+                    // PERF: cloning here might be costly. We instead could use a borrowed payload (but need a new upsert for that...)
+                    .upsert_payload(tag.payload.clone())
+                    .map_err(|_| DataError::DBError)?;
                 self.db
-                    .add_string_tag(id, &tagname, &payload, kind)
+                    .add_tag(id, tagid, &payload)
                     .map_err(|err| match err {
                         ManagerError::DatabaseError => DataError::DBError,
                         ManagerError::NoSuchName => DataError::InvalidTagname,
@@ -166,8 +203,9 @@ impl DataManager {
                         ManagerError::IncongruentUpdate => DataError::InvalidPayload,
                         ManagerError::InvalidPayload => DataError::InvalidPayload,
                     })?;
+                extractions.push((index, tag));
             }
         }
-        Ok(())
+        Ok(extractions)
     }
 }

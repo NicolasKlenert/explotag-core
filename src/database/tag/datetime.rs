@@ -4,7 +4,9 @@ use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
 use std::{fmt::Display, str::FromStr};
 
-#[derive(NoUninit, AnyBitPattern, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    NoUninit, AnyBitPattern, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 #[repr(C)]
 pub struct DateTime {}
 // impl FromStr for DateTime {

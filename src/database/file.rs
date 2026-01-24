@@ -1,11 +1,22 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{
+    fmt::{Display, write},
+    fs::File,
+    io::Read,
+    path::Path,
+    str::{FromStr, from_utf8},
+};
 
-use base64::{prelude::BASE64_URL_SAFE_NO_PAD, Engine};
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use rusqlite::{
-    types::{FromSql, ToSqlOutput},
     ToSql,
+    types::{FromSql, ToSqlOutput},
 };
 use xxhash_rust::xxh3::Xxh3;
+
+// pub enum FileKind {
+//     Unknown,
+
+// }
 
 #[derive(Debug, Copy, Clone)]
 pub struct FileModified {
@@ -69,18 +80,42 @@ impl FileHash {
         })
     }
 
-    pub fn from_raw(val: u128) -> Self {
+    pub fn from_value(val: u128) -> Self {
         FileHash {
             hash: val.to_be_bytes(),
         }
     }
 
-    pub fn from_str(text: &str) -> Self {
+    pub fn from_raw(bytes: &[u8]) -> Self {
         let mut hasher = Xxh3::new();
-        hasher.update(text.as_bytes());
+        hasher.update(bytes);
         FileHash {
             hash: hasher.digest128().to_be_bytes(),
         }
+    }
+}
+
+impl Display for FileHash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // as we know that we have 16 real bytes, the encoding takes up 22 bytes
+        let mut buffer = [0; 22];
+        BASE64_URL_SAFE_NO_PAD.encode_slice(self.hash, &mut buffer);
+        // unwrap is save as encoding is always valid utf8
+        f.write_str(from_utf8(&buffer).unwrap())
+    }
+}
+
+impl FromStr for FileHash {
+    // Two errors possible (decode error and buffer too small), but we do not care
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut buffer = [0; 16];
+        // we cap the encoding at 22 bytes, which are at most 17 real bytes.
+        BASE64_URL_SAFE_NO_PAD
+            .decode_slice(&s.as_bytes()[..22], &mut buffer)
+            .map_err(|_| ())?;
+        Ok(FileHash { hash: buffer })
     }
 }
 
@@ -98,7 +133,7 @@ impl ToSql for FileHash {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FileId {
     id: i64,
 }

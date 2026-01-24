@@ -1,7 +1,7 @@
-file1 nonetag1
-file1 nonetag2
-file2 nonetag3
-file6 nonetag4
-file2 datetag1 2024-01-01
-file3 datetag1 2035-?-?
-file4 datetag1 2023-05-04
+file1,nonetag1
+file1,nonetag2
+file2,nonetag3
+file6,nonetag4
+file2,datetag1,2024-01-01,date
+file3,datetag1,2035-?-?,date
+file4,datetag1,2023-05-04,date

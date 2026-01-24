@@ -20,7 +20,7 @@ use std::{
 
 use column::{CreateSet, SqlColumn, ToSqlInsertionParam};
 use file::{FileHash, FileId, FileModified};
-use parser::{ParseError, insert::InsertionParser};
+use parser::ParseError;
 use query::{Query, tag::TagQuery};
 use statement::{BuildSQL, SqlStatement, delcat, join::JoinExt};
 use tag::{
@@ -35,7 +35,10 @@ use rusqlite::{
 use time::error::Parse;
 
 use crate::{
-    database::tag::{integer::Integer, manager, score::Score, stringcontainer::StringContainer},
+    database::tag::{
+        NamedPayload, NamedTag, integer::Integer, manager, score::Score,
+        stringcontainer::StringContainer,
+    },
     fm::FileManager,
 };
 use csv::{self, Writer};
@@ -123,30 +126,41 @@ impl Database {
             let Some(tagname) = record.get(1) else {
                 return Err("No tagname found".into());
             };
-            // TODO: Payload::from_str is NOT correct! -> the conversion might not be unique!
             let payload = match record.get(2) {
                 Some(payload_string) => {
-                    Payload::from_str(payload_string).map_err(|_| "Payload could not be parsed")?
+                    let Some(payload_kind) = record.get(3) else {
+                        return Err("Payload given, but not the kind".into());
+                    };
+                    let kind = PayloadType::from_str(payload_kind)
+                        .map_err(|_| <Box<dyn Error>>::from("Given Payload Type does not exist"))?;
+                    kind.parse(payload_string)
+                        .map_err(|_| "Payload could not be parsed")?
                 }
-                None => Payload::None(NoPayload::new()),
+                None => NamedPayload::None(NoPayload::new()),
             };
 
             // check if filename exists, if not create
-            let filehash = FileHash::from_str(filename);
+            let filehash = FileHash::from_raw(filename.as_bytes());
             // TODO: use upsert
             let fileid = self.get_fileid(filehash).unwrap_or_else(|| {
-                let id = self.insert_fileid(filehash).expect("Database Error");
+                let id = self
+                    .insert_fileid(filehash, filename)
+                    .expect("Database Error");
                 created.push(id);
                 id
             });
             // check if tag exists, if not create
             let tagid = self
-                .get_or_create(tagname, payload.discriminant())
+                .upsert_tag(tagname, payload.discriminant())
                 .map_err(|_| {
                     // TODO: map error for real
                     <Box<dyn Error>>::from("Detected Payload Type does not coincide with Tag Type")
                 })?;
-            // add tag
+            // check if payload exists, if not create
+            let payload = self.upsert_payload(payload).map_err(|_| {
+                // TODO: map error for real
+                <Box<dyn Error>>::from("Payload Upsert Error")
+            })?;
             self.add_tag(fileid, tagid, &payload)
                 .map_err(|_| "Tag could not be added")?;
         }
@@ -171,23 +185,35 @@ impl Database {
             };
             let payload = match record.get(2) {
                 Some(payload_string) => {
-                    Payload::from_str(payload_string).map_err(|_| "Payload could not be parsed")?
+                    let Some(payload_kind) = record.get(3) else {
+                        return Err("Payload given, but not the kind".into());
+                    };
+                    let kind = PayloadType::from_str(payload_kind)
+                        .map_err(|_| <Box<dyn Error>>::from("Given Payload Type does not exist"))?;
+                    kind.parse(payload_string)
+                        .map_err(|_| "Payload could not be parsed")?
                 }
-                None => Payload::None(NoPayload::new()),
+                None => NamedPayload::None(NoPayload::new()),
             };
 
             // check if filename exists, if not error
-            let filehash = FileHash::from_str(filename);
+            let filehash = FileHash::from_raw(filename.as_bytes());
             let fileid = self.get_fileid(filehash).ok_or("Filename does not exist")?;
-            // check if tag exists, if not error
-            let (tagid, payload_type) = self.get_tag(tagname).map_err(|err| match err {
+            // resolve tag
+            let (tagid, kind) = self.resolve_tag(tagname).map_err(|err| match err {
+                // TODO: do better mapping
                 ManagerError::NameAlreadyExists => "Tagname does not exist",
                 _ => "unexpected error occured",
             })?;
             // check if payload types are congruent
-            if payload_type != payload.discriminant() {
+            if kind != payload.discriminant() {
                 return Err("Detected Payload Type does not coincide with Tag Type".into());
             }
+            // resolve payload
+            let payload = self.resolve_payload(payload).map_err(|_| {
+                // TODO: map error for real
+                <Box<dyn Error>>::from("Payload Resolve Error")
+            })?;
             // check tag
             if !self.has_tag(fileid, tagid, &payload) {
                 return Ok(false);
@@ -323,19 +349,6 @@ impl Database {
         Ok(tag_id.into())
     }
 
-    pub fn get_tag(&self, name: &str) -> Result<(TagId, PayloadType), ManagerError> {
-        self.conn
-            .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")
-            .unwrap()
-            .query_row((name,), |row| Ok((row.get("id")?, row.get("type")?)))
-            .map_err(|err|{
-                match err {
-                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
-                    _ => ManagerError::DatabaseError,
-                }
-            })
-    }
-
     pub fn get_name(&self, id: TagId) -> Result<String, ManagerError> {
         self.conn
             .prepare("SELECT ta.name FROM tagalias ta JOIN tag t ON ta.id = t.display WHERE t.id = ?1 LIMIT 1")
@@ -347,6 +360,22 @@ impl Database {
                     _ => ManagerError::DatabaseError,
                 }
             })
+    }
+
+    pub fn resolve_tag(&self, tag: &str) -> Result<(TagId, PayloadType), ManagerError> {
+        <Self as TagManager>::get(self, tag)
+    }
+
+    pub fn upsert_tag(&self, tag: &str, kind: PayloadType) -> Result<TagId, ManagerError> {
+        <Self as TagManager>::get_or_create(self, tag, kind)
+    }
+
+    pub fn resolve_payload(&self, payload: NamedPayload) -> Result<Payload, ManagerError> {
+        payload.resolve(self)
+    }
+
+    pub fn upsert_payload(&self, payload: NamedPayload) -> Result<Payload, ManagerError> {
+        payload.upsert(self, "default")
     }
 
     pub fn add_string_tag(
@@ -366,6 +395,29 @@ impl Database {
         // Instead of having tag and payload seperatly we have NamedTag and DataTag.
         // NamedTag consists of NamedPayload and DataTag of DataPayload.
         self.add_tag(file, tagid, payload)
+    }
+
+    // TODO: think about if we want to use NamedTag instead of &str and NamedPayload
+    pub fn add_tag_named(
+        &self,
+        file: FileId,
+        tag: &str,
+        payload: &NamedPayload,
+    ) -> Result<(), ManagerError> {
+        todo!()
+    }
+
+    pub fn has_tag_named(&self, file: FileId, tag: &str, payload: &NamedPayload) -> bool {
+        todo!()
+        // let mut creator = SqlStatement::new();
+        // let query = TagQuery::equal(file, tag, payload.clone());
+        // query.build_sql(&mut creator);
+        // let mut stmt = creator
+        //     .stmt(&self.conn)
+        //     .expect("Query does not produce a valid SQL String");
+        // creator
+        //     .exists(&mut stmt)
+        //     .expect("Could not bind params to Query")
     }
 
     // pub fn add_string_tag_with_string_payload(
@@ -518,33 +570,33 @@ impl Database {
         result
     }
 
-    /**
-     * Give all files in the given directory all tags given by insert. And give Schwori a kiss.
-     */
-    pub fn insert(&self, dir: &str, insert: &str) -> Result<(), ParseError> {
-        //TODO: do now allow dir string and insert string. Instead parsing and resolving should be done outside!
-        //TODO: -> we take FileId and InsertionTagId!
-        //TODO: if we want to do bulk, we may want to allow Slices of these also (or iterators)
-        let insert = InsertionParser::parse(insert.into()).resolve(self);
-        // .tags()
-        // .into_iter()
-        // .map(|tagname| tagname.resolve(self))
-        // .flat_map(Result::ok);
+    // /**
+    //  * Give all files in the given directory all tags given by insert. And give Schwori a kiss.
+    //  */
+    // pub fn insert(&self, dir: &str, insert: &str) -> Result<(), ParseError> {
+    //     //TODO: do now allow dir string and insert string. Instead parsing and resolving should be done outside!
+    //     //TODO: -> we take FileId and InsertionTagId!
+    //     //TODO: if we want to do bulk, we may want to allow Slices of these also (or iterators)
+    //     let insert = InsertionParser::parse(insert.into()).resolve(self);
+    //     // .tags()
+    //     // .into_iter()
+    //     // .map(|tagname| tagname.resolve(self))
+    //     // .flat_map(Result::ok);
 
-        // TODO: this might be a problem, as paths can change over time, the path might not map correctly to the filehash...
-        // Instead we want a get_fileid_or_create_from_path function!
-        let fileids = self.get_fileids_from_path(dir);
-        for fileid in fileids {
-            for tag in insert.tags() {
-                if let Some(payload) = tag.payload() {
-                    self.add_tag(fileid, tag.id(), payload);
-                } else {
-                    self.remove_tag(fileid, tag.id());
-                }
-            }
-        }
-        Ok(())
-    }
+    //     // TODO: this might be a problem, as paths can change over time, the path might not map correctly to the filehash...
+    //     // Instead we want a get_fileid_or_create_from_path function!
+    //     let fileids = self.get_fileids_from_path(dir);
+    //     for fileid in fileids {
+    //         for tag in insert.tags() {
+    //             if let Some(payload) = tag.payload() {
+    //                 self.add_tag(fileid, tag.id(), payload);
+    //             } else {
+    //                 self.remove_tag(fileid, tag.id());
+    //             }
+    //         }
+    //     }
+    //     Ok(())
+    // }
 
     pub fn remove_tag(&self, fileid: FileId, tagid: TagId) {
         todo!()
@@ -628,26 +680,31 @@ impl Database {
     }
 
     /** Create a new file entry. */
-    fn insert_fileid(&self, filehash: FileHash) -> Result<FileId, ManagerError> {
+    fn insert_fileid(
+        &self,
+        filehash: FileHash,
+        path: impl AsRef<str>,
+    ) -> Result<FileId, ManagerError> {
         self.conn
-            .prepare("INSERT INTO file (hash) VALUES (?1)")
+            .prepare("INSERT INTO file (hash, path) VALUES (?1, ?2)")
             .unwrap()
-            .insert((filehash,))
+            .insert((filehash, path.as_ref()))
             .map(|val| val.into())
             .map_err(|_| ManagerError::DatabaseError)
     }
 
-    pub fn insert_file<P: AsRef<str>>(
+    pub fn insert_file(
         &self,
         filehash: FileHash,
-        path: P,
+        db_path: impl AsRef<str>,
+        ext_path: impl AsRef<str>,
         modified: FileModified,
     ) -> Result<FileId, ManagerError> {
         self.conn
             .execute("BEGIN", ())
             .map_err(|_| ManagerError::DatabaseError)?;
         let res = self
-            .insert_file_unsafe(filehash, path, modified)
+            .insert_file_unsafe(filehash, db_path, ext_path, modified)
             .inspect_err(|_| {
                 self.conn
                     .execute("ROLLBACK", ())
@@ -659,14 +716,15 @@ impl Database {
         Ok(res)
     }
 
-    fn insert_file_unsafe<P: AsRef<str>>(
+    fn insert_file_unsafe(
         &self,
         filehash: FileHash,
-        path: P,
+        db_path: impl AsRef<str>,
+        ext_path: impl AsRef<str>,
         modified: FileModified,
     ) -> Result<FileId, ManagerError> {
-        let id = self.insert_fileid(filehash)?;
-        self.add_filepath(id, path, modified);
+        let id = self.insert_fileid(filehash, db_path)?;
+        self.add_filepath(id, ext_path, modified);
         Ok(id)
     }
 
@@ -710,6 +768,10 @@ impl Database {
             .collect()
     }
 
+    pub fn remove_filepaths(&self, id: FileId, paths: &[&Path]) {
+        todo!()
+    }
+
     /**
      * Path defined by hash, not saved externally!
      */
@@ -721,12 +783,14 @@ impl Database {
     }
 
     fn initialize(&self) -> Result<(), Box<dyn Error>> {
-        // hash (because it is a blob) should always be at the end of the table for performance reasons
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS file (
                 id    INTEGER PRIMARY KEY,
-                hash  BLOB
+                hash  BLOB NOT NULL UNIQUE,
+                path  TEXT NOT NULL UNIQUE,
+                CHECK (length(hash) = 16)
             )",
+            // PERF: CREATE UNIQUE INDEX idx_example_hash ON example(hash);
             (), // empty list of parameters.
         )?;
 
@@ -841,7 +905,16 @@ impl Database {
 
 impl TagManager for Database {
     fn get(&self, name: &str) -> Result<(TagId, PayloadType), ManagerError> {
-        self.get_tag(name)
+        self.conn
+            .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")
+            .unwrap()
+            .query_row((name,), |row| Ok((row.get("id")?, row.get("type")?)))
+            .map_err(|err|{
+                match err {
+                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
+                    _ => ManagerError::DatabaseError,
+                }
+            })
     }
     fn get_name(&self, id: TagId) -> Result<String, ManagerError> {
         self.get_name(id)
@@ -965,11 +1038,11 @@ mod tests {
     fn database_fileids() {
         let db = Database::dummy().expect("Error while creating DB");
         let fileid = db
-            .insert_fileid(FileHash::from_raw(0u128))
+            .insert_fileid(FileHash::from_value(0u128), "dummy")
             .expect("should work");
 
-        assert_eq!(db.get_fileid(FileHash::from_raw(0u128)), Some(fileid));
-        assert_eq!(db.get_fileid(FileHash::from_raw(1u128)), None);
+        assert_eq!(db.get_fileid(FileHash::from_value(0u128)), Some(fileid));
+        assert_eq!(db.get_fileid(FileHash::from_value(1u128)), None);
     }
 
     // #[test]
@@ -1007,8 +1080,12 @@ mod tests {
     #[test]
     fn database_add_tag() {
         let db = Database::dummy().unwrap();
-        let file1 = db.insert_fileid(FileHash::from_str("file1")).expect("test");
-        let file2 = db.insert_fileid(FileHash::from_str("file2")).expect("test");
+        let file1 = db
+            .insert_fileid(FileHash::from_raw("file1".as_bytes()), "file1")
+            .expect("test");
+        let file2 = db
+            .insert_fileid(FileHash::from_raw("file2".as_bytes()), "file2")
+            .expect("test");
         let tag1 = db.create_tag("tag1", PayloadType::None).unwrap();
         let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
         let payload1 = Payload::None(NoPayload::new());
@@ -1025,7 +1102,9 @@ mod tests {
     #[test]
     fn database_get_tags() {
         let db = Database::dummy().unwrap();
-        let file1 = db.insert_fileid(FileHash::from_str("file1")).expect("test");
+        let file1 = db
+            .insert_fileid(FileHash::from_raw("file1".as_bytes()), "file1")
+            .expect("test");
         let tag1 = db.create_tag("tag1", PayloadType::None).unwrap();
         let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
         let payload1 = Payload::None(NoPayload::new());
