@@ -25,7 +25,7 @@ use query::{Query, tag::TagQuery};
 use statement::{BuildSQL, SqlStatement, delcat, join::JoinExt};
 use tag::{
     Payload, PayloadType, Tag, TagId, creator::CreatorId, date::Date, manager::CreatorManager,
-    manager::ManagerError, manager::TagManager, none::NoPayload,
+    manager::TagManager, none::NoPayload,
 };
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
@@ -39,7 +39,9 @@ use crate::{
         NamedPayload, NamedTag, integer::Integer, manager, score::Score,
         stringcontainer::StringContainer,
     },
-    fm::FileManager,
+    datamanager::FileData,
+    error::{CreatorManagerError, DataError, TagManagerError},
+    filemanager::FileManager,
 };
 use csv::{self, Writer};
 
@@ -76,6 +78,13 @@ impl SqlColumnInformation {
             }
         }
     }
+}
+
+/**
+ * This small helper function helps the compiler and acts as a type hint.
+ */
+fn convert<T: Into<DataError>>(err: T) -> DataError {
+    err.into()
 }
 
 #[derive(Debug)]
@@ -144,7 +153,7 @@ impl Database {
             // TODO: use upsert
             let fileid = self.get_fileid(filehash).unwrap_or_else(|| {
                 let id = self
-                    .insert_fileid(filehash, filename)
+                    .insert_fileid(filename, filehash, filename)
                     .expect("Database Error");
                 created.push(id);
                 id
@@ -200,14 +209,13 @@ impl Database {
             let filehash = FileHash::from_raw(filename.as_bytes());
             let fileid = self.get_fileid(filehash).ok_or("Filename does not exist")?;
             // resolve tag
-            let (tagid, kind) = self.resolve_tag(tagname).map_err(|err| match err {
-                // TODO: do better mapping
-                ManagerError::NameAlreadyExists => "Tagname does not exist",
-                _ => "unexpected error occured",
-            })?;
+            let (tagid, kind) = self.resolve_tag(tagname).map_err(convert)?;
             // check if payload types are congruent
             if kind != payload.discriminant() {
-                return Err("Detected Payload Type does not coincide with Tag Type".into());
+                return Err(Box::new(DataError::IncongruentPayloadKind {
+                    given: payload.discriminant(),
+                    expected: kind,
+                }));
             }
             // resolve payload
             let payload = self.resolve_payload(payload).map_err(|_| {
@@ -295,10 +303,14 @@ impl Database {
     //     }
     // }
 
-    pub fn create_tag(&self, name: &str, payload_type: PayloadType) -> Result<TagId, ManagerError> {
+    pub fn create_tag(
+        &self,
+        name: &str,
+        payload_type: PayloadType,
+    ) -> Result<TagId, TagManagerError> {
         self.conn
             .execute("BEGIN", ())
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| TagManagerError::DBError)?;
         let res = self
             .create_tag_unsafe(name, payload_type)
             .inspect_err(|_| {
@@ -308,7 +320,7 @@ impl Database {
             })?;
         self.conn
             .execute("COMMIT", ())
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| TagManagerError::DBError)?;
         Ok(res)
     }
 
@@ -316,13 +328,13 @@ impl Database {
         &self,
         name: &str,
         payload_type: PayloadType,
-    ) -> Result<TagId, ManagerError> {
+    ) -> Result<TagId, TagManagerError> {
         let tag_id = self
             .conn
             .prepare("INSERT INTO tag (type, display) VALUES (?1, NULL)")
             .unwrap()
             .insert((payload_type,))
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| TagManagerError::DBError)?;
         let alias_id = self
             .conn
             .prepare("INSERT INTO tagalias (tagid, name) VALUES (?1, ?2)")
@@ -335,46 +347,46 @@ impl Database {
                         extended_code: _,
                     },
                     _,
-                ) => ManagerError::NameAlreadyExists,
-                _ => ManagerError::DatabaseError,
+                ) => TagManagerError::TagnameAlreadyExists,
+                _ => TagManagerError::DBError,
             })?;
         self.conn
             .prepare("UPDATE tag SET display = ?1 WHERE id = ?2")
             .unwrap()
             .execute((alias_id, tag_id))
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| TagManagerError::DBError)?;
         self.conn
             .execute("COMMIT", ())
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| TagManagerError::DBError)?;
         Ok(tag_id.into())
     }
 
-    pub fn get_name(&self, id: TagId) -> Result<String, ManagerError> {
+    pub fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
         self.conn
             .prepare("SELECT ta.name FROM tagalias ta JOIN tag t ON ta.id = t.display WHERE t.id = ?1 LIMIT 1")
             .unwrap()
             .query_row((id,), |row| row.get("name"))
             .map_err(|err| {
                 match err {
-                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
-                    _ => ManagerError::DatabaseError,
+                    rusqlite::Error::QueryReturnedNoRows => TagManagerError::TagnameInvalid,
+                    _ => TagManagerError::DBError,
                 }
             })
     }
 
-    pub fn resolve_tag(&self, tag: &str) -> Result<(TagId, PayloadType), ManagerError> {
+    pub fn resolve_tag(&self, tag: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         <Self as TagManager>::get(self, tag)
     }
 
-    pub fn upsert_tag(&self, tag: &str, kind: PayloadType) -> Result<TagId, ManagerError> {
+    pub fn upsert_tag(&self, tag: &str, kind: PayloadType) -> Result<TagId, TagManagerError> {
         <Self as TagManager>::get_or_create(self, tag, kind)
     }
 
-    pub fn resolve_payload(&self, payload: NamedPayload) -> Result<Payload, ManagerError> {
+    pub fn resolve_payload(&self, payload: NamedPayload) -> Result<Payload, CreatorManagerError> {
         payload.resolve(self)
     }
 
-    pub fn upsert_payload(&self, payload: NamedPayload) -> Result<Payload, ManagerError> {
+    pub fn upsert_payload(&self, payload: NamedPayload) -> Result<Payload, CreatorManagerError> {
         payload.upsert(self, "default")
     }
 
@@ -383,10 +395,13 @@ impl Database {
         file: FileId,
         tag: &str,
         payload: &Payload,
-    ) -> Result<(), ManagerError> {
+    ) -> Result<(), TagManagerError> {
         let (tagid, payload_type) = <Self as TagManager>::get(self, tag)?;
         if payload_type != payload.discriminant() {
-            return Err(ManagerError::IncongruentUpdate);
+            return Err(TagManagerError::IncongruentPayloadKind {
+                given: payload.discriminant(),
+                expected: payload_type,
+            });
         }
         // how to: payload_string to payload (for example in creator)
         // IDEA: Everything which must be converted from a STRING -> ID is its own type. Payloads have to versions.
@@ -403,7 +418,7 @@ impl Database {
         file: FileId,
         tag: &str,
         payload: &NamedPayload,
-    ) -> Result<(), ManagerError> {
+    ) -> Result<(), TagManagerError> {
         todo!()
     }
 
@@ -462,7 +477,12 @@ impl Database {
     /**
      * Adds the given tag. If the tag already exists, payload gets updated!
      */
-    pub fn add_tag(&self, file: FileId, tag: TagId, payload: &Payload) -> Result<(), ManagerError> {
+    pub fn add_tag(
+        &self,
+        file: FileId,
+        tag: TagId,
+        payload: &Payload,
+    ) -> Result<(), TagManagerError> {
         match payload {
             Payload::None(val) => self.add_tag_generic(file, tag, val),
             Payload::Integer(val) => self.add_tag_generic(file, tag, val),
@@ -489,13 +509,15 @@ impl Database {
 
     /**
      * Momentary method. We can probably improve this and for example use the colums.upsert() method
+     *
+     * ALSO: an error is never returned, we only panic
      */
     fn add_tag_generic<T: ToSqlInsertionParam>(
         &self,
         file: FileId,
         tag: TagId,
         value: &T,
-    ) -> Result<(), ManagerError> {
+    ) -> Result<(), TagManagerError> {
         let vars = Self::repeat_vars(T::columns().len() + 2);
         //ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid
         let mut sql = format!(
@@ -668,6 +690,21 @@ impl Database {
             .expect("Error in get_fileid")
     }
 
+    pub fn get_file_data(&self, filehash: FileHash) -> Option<FileData> {
+        self.conn
+            .prepare("SELECT id, name, path FROM file WHERE hash=?1")
+            .unwrap()
+            .query_row((filehash,), |row| {
+                Ok(FileData::new(
+                    row.get("id")?,
+                    row.get("name")?,
+                    row.get::<_, String>("path")?.into(),
+                ))
+            })
+            .optional()
+            .expect("Error in get_fileid")
+    }
+
     fn get_fileids_from_path(&self, path: &str) -> Vec<FileId> {
         self.conn
             .prepare("SELECT fileid FROM filepath WHERE path GLOB ?")
@@ -682,29 +719,31 @@ impl Database {
     /** Create a new file entry. */
     fn insert_fileid(
         &self,
+        filename: impl AsRef<str>,
         filehash: FileHash,
         path: impl AsRef<str>,
-    ) -> Result<FileId, ManagerError> {
+    ) -> Result<FileId, DataError> {
         self.conn
-            .prepare("INSERT INTO file (hash, path) VALUES (?1, ?2)")
+            .prepare("INSERT INTO file (name, hash, path) VALUES (?1, ?2)")
             .unwrap()
-            .insert((filehash, path.as_ref()))
+            .insert((filename.as_ref(), filehash, path.as_ref()))
             .map(|val| val.into())
-            .map_err(|_| ManagerError::DatabaseError)
+            .map_err(|_| DataError::DBError)
     }
 
     pub fn insert_file(
         &self,
+        filename: impl AsRef<str>,
         filehash: FileHash,
         db_path: impl AsRef<str>,
         ext_path: impl AsRef<str>,
         modified: FileModified,
-    ) -> Result<FileId, ManagerError> {
+    ) -> Result<FileId, DataError> {
         self.conn
             .execute("BEGIN", ())
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| DataError::DBError)?;
         let res = self
-            .insert_file_unsafe(filehash, db_path, ext_path, modified)
+            .insert_file_unsafe(filename, filehash, db_path, ext_path, modified)
             .inspect_err(|_| {
                 self.conn
                     .execute("ROLLBACK", ())
@@ -712,18 +751,19 @@ impl Database {
             })?;
         self.conn
             .execute("COMMIT", ())
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| DataError::DBError)?;
         Ok(res)
     }
 
     fn insert_file_unsafe(
         &self,
+        filename: impl AsRef<str>,
         filehash: FileHash,
         db_path: impl AsRef<str>,
         ext_path: impl AsRef<str>,
         modified: FileModified,
-    ) -> Result<FileId, ManagerError> {
-        let id = self.insert_fileid(filehash, db_path)?;
+    ) -> Result<FileId, DataError> {
+        let id = self.insert_fileid(filename, filehash, db_path)?;
         self.add_filepath(id, ext_path, modified);
         Ok(id)
     }
@@ -734,36 +774,36 @@ impl Database {
         id: FileId,
         path: P,
         modified: FileModified,
-    ) -> Result<(), ManagerError> {
+    ) -> Result<(), DataError> {
         self.conn
             .prepare("INSERT INTO filepath (fileid, path, modified) VALUES (?1,?2, ?3) ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid, modified = ?3")
             .unwrap()
             .execute((id, path.as_ref(), modified))
             .map(|_| ())
-            .map_err(|_| ManagerError::DatabaseError)
+            .map_err(|_| DataError::DBError)
     }
 
-    pub fn get_filehash(&self, id: FileId) -> Result<FileHash, ManagerError> {
+    pub fn get_filehash(&self, id: FileId) -> Result<FileHash, DataError> {
         self.conn
             .prepare("SELECT hash FROM file WHERE id=?1")
             .unwrap()
             .query_row((id,), |row| row.get("hash"))
             .map_err(|err| match err {
-                rusqlite::Error::QueryReturnedNoRows => ManagerError::InvalidID,
-                _ => ManagerError::DatabaseError,
+                rusqlite::Error::QueryReturnedNoRows => DataError::FileIdInvalid,
+                _ => DataError::DBError,
             })
     }
 
-    pub fn get_filepaths(&self, id: FileId) -> Result<Vec<PathBuf>, ManagerError> {
+    pub fn get_filepaths(&self, id: FileId) -> Result<Vec<PathBuf>, DataError> {
         self.conn
             .prepare("SELECT path FROM filepath WHERE fileid=?1")
             .unwrap()
             .query_map((id,), |row| row.get::<_, String>(0))
-            .map_err(|_| ManagerError::DatabaseError)?
+            .map_err(|_| DataError::DBError)?
             .map(|res| match res {
                 // PathBuf from string is infallible
                 Ok(s) => Ok(PathBuf::from_str(&s).unwrap()),
-                Err(_) => Err(ManagerError::DatabaseError),
+                Err(_) => Err(DataError::DBError),
             })
             .collect()
     }
@@ -788,6 +828,7 @@ impl Database {
                 id    INTEGER PRIMARY KEY,
                 hash  BLOB NOT NULL UNIQUE,
                 path  TEXT NOT NULL UNIQUE,
+                name  TEXT NOT NULL,
                 CHECK (length(hash) = 16)
             )",
             // PERF: CREATE UNIQUE INDEX idx_example_hash ON example(hash);
@@ -904,89 +945,89 @@ impl Database {
 }
 
 impl TagManager for Database {
-    fn get(&self, name: &str) -> Result<(TagId, PayloadType), ManagerError> {
+    fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         self.conn
             .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")
             .unwrap()
             .query_row((name,), |row| Ok((row.get("id")?, row.get("type")?)))
             .map_err(|err|{
                 match err {
-                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
-                    _ => ManagerError::DatabaseError,
+                    rusqlite::Error::QueryReturnedNoRows => TagManagerError::TagnameInvalid,
+                    _ => TagManagerError::DBError,
                 }
             })
     }
-    fn get_name(&self, id: TagId) -> Result<String, ManagerError> {
+    fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
         self.get_name(id)
     }
-    fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, ManagerError> {
+    fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError> {
         self.create_tag(name, payload_type)
     }
-    fn delete(&self, id: TagId) -> Result<(), ManagerError> {
+    fn delete(&self, id: TagId) -> Result<(), TagManagerError> {
         todo!()
     }
-    fn alias(&self, id: TagId, name: &str) -> Result<(), ManagerError> {
+    fn alias(&self, id: TagId, name: &str) -> Result<(), TagManagerError> {
         todo!()
     }
 }
 
 impl CreatorManager for Database {
-    fn get(&self, name: &str) -> manager::Result<CreatorId> {
+    fn get(&self, name: &str) -> Result<CreatorId, CreatorManagerError> {
         self.conn
             .prepare("SELECT c.id FROM creatoralias ca JOIN creator c ON c.id = ca.creatorid WHERE ca.name = ?1 LIMIT 1")
             .unwrap()
             .query_row((name,), |row| row.get("id"))
             .map_err(|err|{
                 match err {
-                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
-                    _ => ManagerError::DatabaseError,
+                    rusqlite::Error::QueryReturnedNoRows => CreatorManagerError::CreatornameInvalid,
+                    _ => CreatorManagerError::DBError,
                 }
             })
     }
 
-    fn get_with_domain(&self, name: &str, domain: &str) -> manager::Result<CreatorId> {
+    fn get_with_domain(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError> {
         self.conn
             .prepare("SELECT c.id FROM creatoralias ca JOIN creator c ON c.id = ca.creatorid WHERE ca.name = ?1 AND ca.domain = ?2 LIMIT 1")
             .unwrap()
             .query_row((name, domain), |row| row.get("id"))
             .map_err(|err|{
                 match err {
-                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
-                    _ => ManagerError::DatabaseError,
+                    rusqlite::Error::QueryReturnedNoRows => CreatorManagerError::CreatornameInvalid,
+                    _ => CreatorManagerError::DBError,
                 }
             })
     }
 
-    fn get_name(&self, id: CreatorId) -> manager::Result<String> {
+    fn get_name(&self, id: CreatorId) -> Result<String, CreatorManagerError> {
         self.conn
             .prepare("SELECT ca.name FROM creatoralias ca JOIN creator c ON ca.id = c.display WHERE c.id = ?1 LIMIT 1")
             .unwrap()
             .query_row((id,), |row| row.get("name"))
             .map_err(|err| {
                 match err {
-                    rusqlite::Error::QueryReturnedNoRows => ManagerError::NoSuchName,
-                    _ => ManagerError::DatabaseError,
+                    rusqlite::Error::QueryReturnedNoRows => CreatorManagerError::CreatorIdInvalid,
+                    _ => CreatorManagerError::DBError,
                 }
             })
     }
 
-    fn create(&self, name: &str, domain: &str) -> manager::Result<CreatorId> {
+    fn create(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError> {
         if self.conn
             .prepare("SELECT 1 FROM creatoralias ca JOIN creator c ON ca.id = c.display WHERE ca.name = ?1 LIMIT 1")
             .unwrap()
             .exists((name,))
-            .map_err(|_| ManagerError::DatabaseError)? {
-                return Err(ManagerError::NameAlreadyExists);
+            .map_err(|_| CreatorManagerError::DBError)? {
+                return Err(CreatorManagerError::CreatornameAlreadyExists);
             }
         self.conn
             .execute("BEGIN", ())
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| CreatorManagerError::DBError)?;
         let creator_id = self
             .conn
             .prepare("INSERT INTO creator (display) VALUES (NULL)")
             .unwrap()
             .insert(())
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| CreatorManagerError::DBError)?;
         let alias_id = self
             .conn
             .prepare("INSERT INTO creatoralias (creatorid, name, domain) VALUES (?1, ?2, ?3)")
@@ -999,8 +1040,8 @@ impl CreatorManager for Database {
                         extended_code: _,
                     },
                     _,
-                ) => ManagerError::NameAlreadyExists,
-                _ => ManagerError::DatabaseError,
+                ) => CreatorManagerError::CreatornameAlreadyExists,
+                _ => CreatorManagerError::DBError,
             })
             .inspect_err(|_| {
                 self.conn
@@ -1011,19 +1052,19 @@ impl CreatorManager for Database {
             .prepare("UPDATE creator SET display = ?1 WHERE id = ?2")
             .unwrap()
             .execute((alias_id, creator_id))
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| CreatorManagerError::DBError)?;
         self.conn
             .execute("COMMIT", ())
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| CreatorManagerError::DBError)?;
         Ok(creator_id.into())
     }
 
-    fn alias(&self, id: CreatorId, name: &str, domain: &str) -> manager::Result<()> {
+    fn alias(&self, id: CreatorId, name: &str, domain: &str) -> Result<(), CreatorManagerError> {
         self.conn
             .prepare("INSERT INTO creatoralias (creatorid, name, domain) VALUES (?1, ?2, ?3)")
             .unwrap()
             .insert((id, name, domain))
-            .map_err(|_| ManagerError::DatabaseError)?;
+            .map_err(|_| CreatorManagerError::DBError)?;
         Ok(())
     }
 }
@@ -1038,7 +1079,7 @@ mod tests {
     fn database_fileids() {
         let db = Database::dummy().expect("Error while creating DB");
         let fileid = db
-            .insert_fileid(FileHash::from_value(0u128), "dummy")
+            .insert_fileid("filename", FileHash::from_value(0u128), "dummy")
             .expect("should work");
 
         assert_eq!(db.get_fileid(FileHash::from_value(0u128)), Some(fileid));
@@ -1081,10 +1122,10 @@ mod tests {
     fn database_add_tag() {
         let db = Database::dummy().unwrap();
         let file1 = db
-            .insert_fileid(FileHash::from_raw("file1".as_bytes()), "file1")
+            .insert_fileid("file1", FileHash::from_raw("file1".as_bytes()), "file1")
             .expect("test");
         let file2 = db
-            .insert_fileid(FileHash::from_raw("file2".as_bytes()), "file2")
+            .insert_fileid("file2", FileHash::from_raw("file2".as_bytes()), "file2")
             .expect("test");
         let tag1 = db.create_tag("tag1", PayloadType::None).unwrap();
         let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
@@ -1103,7 +1144,7 @@ mod tests {
     fn database_get_tags() {
         let db = Database::dummy().unwrap();
         let file1 = db
-            .insert_fileid(FileHash::from_raw("file1".as_bytes()), "file1")
+            .insert_fileid("file1", FileHash::from_raw("file1".as_bytes()), "file1")
             .expect("test");
         let tag1 = db.create_tag("tag1", PayloadType::None).unwrap();
         let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();

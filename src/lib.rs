@@ -1,9 +1,11 @@
 use database::Database;
 use serde::{Deserialize, Serialize};
+pub mod config;
 pub mod database;
 pub mod datacatpure;
 pub mod datamanager;
-pub mod fm;
+pub mod error;
+pub mod filemanager;
 mod list;
 pub mod multivec;
 

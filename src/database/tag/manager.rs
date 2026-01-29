@@ -1,37 +1,35 @@
-use crate::database::tag::creator::CreatorId;
+use crate::{
+    database::tag::creator::CreatorId,
+    error::{CreatorManagerError, TagManagerError},
+};
 
 use super::{PayloadType, TagId};
 use std::{cell::RefCell, collections::HashMap};
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum ManagerError {
-    DatabaseError,
-    NoSuchName,
-    NameAlreadyExists,
-    InvalidID,
-    IncongruentUpdate,
-    InvalidPayload,
-}
-
-pub type Result<T> = std::result::Result<T, ManagerError>;
-
 pub trait TagManager {
-    fn get(&self, name: &str) -> Result<(TagId, PayloadType)>;
-    fn get_name(&self, id: TagId) -> Result<String>;
-    fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId>;
-    fn delete(&self, id: TagId) -> Result<()>;
-    fn alias(&self, id: TagId, name: &str) -> Result<()>;
+    fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError>;
+    fn get_name(&self, id: TagId) -> Result<String, TagManagerError>;
+    fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError>;
+    fn delete(&self, id: TagId) -> Result<(), TagManagerError>;
+    fn alias(&self, id: TagId, name: &str) -> Result<(), TagManagerError>;
     // TODO: remove alias
 
     /**
      * Returns None if the tag already exists but with a different payload
      */
-    fn get_or_create(&self, name: &str, payload_type: PayloadType) -> Result<TagId> {
+    fn get_or_create(
+        &self,
+        name: &str,
+        payload_type: PayloadType,
+    ) -> Result<TagId, TagManagerError> {
         if let Ok((tagid, payload_type_db)) = self.get(name) {
             if payload_type_db == payload_type {
                 Ok(tagid)
             } else {
-                Err(ManagerError::IncongruentUpdate)
+                Err(TagManagerError::IncongruentPayloadKind {
+                    given: payload_type,
+                    expected: payload_type_db,
+                })
             }
         } else {
             self.create(name, payload_type)
@@ -54,28 +52,32 @@ impl TagStore {
         }
     }
 
-    pub fn get(&self, name: &str) -> Result<(TagId, PayloadType)> {
+    pub fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         let id = self
             .names
             .get(name)
-            .ok_or(ManagerError::NoSuchName)
+            .ok_or(TagManagerError::TagnameInvalid)
             .copied()?;
         let t = self.map[id].1;
         Ok((TagId { id: id as i64 }, t))
     }
 
-    pub fn get_name(&self, id: TagId) -> Result<String> {
+    pub fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
         Ok(self
             .map
             .get(id.id as usize)
-            .ok_or(ManagerError::NoSuchName)?
+            .ok_or(TagManagerError::TagIdInvalid)?
             .0
             .clone())
     }
 
-    pub fn create(&mut self, name: &str, payload_type: PayloadType) -> Result<TagId> {
+    pub fn create(
+        &mut self,
+        name: &str,
+        payload_type: PayloadType,
+    ) -> Result<TagId, TagManagerError> {
         if self.names.contains_key(name) {
-            return Err(ManagerError::NameAlreadyExists);
+            return Err(TagManagerError::TagnameAlreadyExists);
         }
         let id = self.map.len();
         self.map.push((name.to_string(), payload_type));
@@ -83,7 +85,7 @@ impl TagStore {
         Ok(TagId { id: id as i64 })
     }
 
-    pub fn delete(&mut self, id: TagId) -> Result<()> {
+    pub fn delete(&mut self, id: TagId) -> Result<(), TagManagerError> {
         todo!()
     }
 }
@@ -100,23 +102,23 @@ impl TagManagerDummy {
 }
 
 impl TagManager for TagManagerDummy {
-    fn get(&self, name: &str) -> Result<(TagId, PayloadType)> {
+    fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         self.store.borrow().get(name)
     }
 
-    fn get_name(&self, id: TagId) -> Result<String> {
+    fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
         self.store.borrow().get_name(id)
     }
 
-    fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId> {
+    fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError> {
         self.store.borrow_mut().create(name, payload_type)
     }
 
-    fn delete(&self, id: TagId) -> Result<()> {
+    fn delete(&self, id: TagId) -> Result<(), TagManagerError> {
         self.store.borrow_mut().delete(id)
     }
 
-    fn alias(&self, id: TagId, name: &str) -> Result<()> {
+    fn alias(&self, id: TagId, name: &str) -> Result<(), TagManagerError> {
         todo!()
     }
 }
@@ -125,26 +127,26 @@ pub trait CreatorManager {
     /**
      * Return for a default name the creator id. The default name must be unique!
      */
-    fn get(&self, name: &str) -> Result<CreatorId>;
+    fn get(&self, name: &str) -> Result<CreatorId, CreatorManagerError>;
     /**
      * Return for a name and domain the corresponding creator id.
      */
-    fn get_with_domain(&self, name: &str, domain: &str) -> Result<CreatorId>;
+    fn get_with_domain(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError>;
     /**
      * Given the creator id, it returns the default name
      */
-    fn get_name(&self, id: CreatorId) -> Result<String>;
+    fn get_name(&self, id: CreatorId) -> Result<String, CreatorManagerError>;
     /**
      * Create a new creator with given default name. If the name is already occupied, nothing gets created.
      */
-    fn create(&self, name: &str, domain: &str) -> Result<CreatorId>;
+    fn create(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError>;
     /**
      * Create a new alias for the specified creator with given name and domain.
      */
-    fn alias(&self, id: CreatorId, name: &str, domain: &str) -> Result<()>;
+    fn alias(&self, id: CreatorId, name: &str, domain: &str) -> Result<(), CreatorManagerError>;
     // TODO: remove alias, delete creator
 
-    fn get_or_create(&self, name: &str, domain: &str) -> Result<CreatorId> {
+    fn get_or_create(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError> {
         self.get(name).or_else(|_| self.create(name, domain))
     }
 }
@@ -167,36 +169,40 @@ impl CreatorStore {
         }
     }
 
-    pub fn get(&self, name: &str) -> Result<CreatorId> {
+    pub fn get(&self, name: &str) -> Result<CreatorId, CreatorManagerError> {
         self.defaults
             .get(name)
-            .ok_or(ManagerError::NoSuchName)
+            .ok_or(CreatorManagerError::CreatornameInvalid)
             .copied()
     }
 
-    pub fn get_with_domain(&self, name: &str, domain: &str) -> Result<CreatorId> {
+    pub fn get_with_domain(
+        &self,
+        name: &str,
+        domain: &str,
+    ) -> Result<CreatorId, CreatorManagerError> {
         // PERF: To Owned is NOT performant, but fast to code
         // See: https://users.rust-lang.org/t/hashmap-with-tuple-keys/12711
         self.domains
             .get(&(name.to_owned(), domain.to_owned()))
-            .ok_or(ManagerError::NoSuchName)
+            .ok_or(CreatorManagerError::CreatornameInvalid)
             .copied()
     }
 
-    pub fn get_name(&self, creator: CreatorId) -> Result<String> {
+    pub fn get_name(&self, creator: CreatorId) -> Result<String, CreatorManagerError> {
         Ok(self
             .aliases
             .get(creator.id() as usize)
-            .ok_or(ManagerError::InvalidID)?
+            .ok_or(CreatorManagerError::CreatorIdInvalid)?
             .first()
-            .ok_or(ManagerError::InvalidID)?
+            .ok_or(CreatorManagerError::CreatorIdInvalid)?
             .0
             .to_owned())
     }
 
-    pub fn create(&mut self, name: &str, domain: &str) -> Result<CreatorId> {
+    pub fn create(&mut self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError> {
         if self.defaults.contains_key(name) {
-            Err(ManagerError::NameAlreadyExists)
+            Err(CreatorManagerError::CreatornameAlreadyExists)
         } else {
             let id = (self.aliases.len() as i64).into();
             self.aliases
@@ -208,10 +214,15 @@ impl CreatorStore {
         }
     }
 
-    pub fn alias(&mut self, creator: CreatorId, name: &str, domain: &str) -> Result<()> {
+    pub fn alias(
+        &mut self,
+        creator: CreatorId,
+        name: &str,
+        domain: &str,
+    ) -> Result<(), CreatorManagerError> {
         self.aliases
             .get_mut(creator.id() as usize)
-            .ok_or(ManagerError::NoSuchName)?
+            .ok_or(CreatorManagerError::CreatorIdInvalid)?
             .push((name.to_owned(), domain.to_owned()));
         self.domains
             .insert((name.to_owned(), domain.to_owned()), creator);
@@ -232,23 +243,23 @@ impl CreatorManagerDummy {
 }
 
 impl CreatorManager for CreatorManagerDummy {
-    fn get(&self, name: &str) -> Result<CreatorId> {
+    fn get(&self, name: &str) -> Result<CreatorId, CreatorManagerError> {
         self.store.borrow().get(name)
     }
 
-    fn get_with_domain(&self, name: &str, domain: &str) -> Result<CreatorId> {
+    fn get_with_domain(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError> {
         self.store.borrow().get_with_domain(name, domain)
     }
 
-    fn get_name(&self, id: CreatorId) -> Result<String> {
+    fn get_name(&self, id: CreatorId) -> Result<String, CreatorManagerError> {
         self.store.borrow().get_name(id)
     }
 
-    fn create(&self, name: &str, domain: &str) -> Result<CreatorId> {
+    fn create(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError> {
         self.store.borrow_mut().create(name, domain)
     }
 
-    fn alias(&self, id: CreatorId, name: &str, domain: &str) -> Result<()> {
+    fn alias(&self, id: CreatorId, name: &str, domain: &str) -> Result<(), CreatorManagerError> {
         self.store.borrow_mut().alias(id, name, domain)
     }
 }
@@ -257,7 +268,10 @@ impl CreatorManager for CreatorManagerDummy {
 pub(crate) mod tests {
     use crate::database::tag::{
         PayloadType, TagId,
-        manager::{CreatorManager, CreatorManagerDummy, ManagerError, TagManager, TagManagerDummy},
+        manager::{
+            CreatorManager, CreatorManagerDummy, CreatorManagerError, TagManager, TagManagerDummy,
+            TagManagerError,
+        },
     };
 
     pub fn test_tag_manager<T: TagManager>(mng: &T) {
@@ -273,7 +287,7 @@ pub(crate) mod tests {
         assert_eq!(mng.get("tag2"), Ok((id2, PayloadType::Score)));
         assert_eq!(mng.get("tag3"), Ok((id3, PayloadType::DateTime)));
         assert_eq!(mng.get("tag4"), Ok((id4, PayloadType::Creator)));
-        assert_eq!(mng.get("tag_unknown"), Err(ManagerError::NoSuchName));
+        assert_eq!(mng.get("tag_unknown"), Err(TagManagerError::TagnameInvalid));
         // check name retrieval
         assert_eq!(mng.get_name(id1).unwrap(), "tag1");
         assert_eq!(mng.get_name(id2).unwrap(), "tag2");
@@ -281,13 +295,16 @@ pub(crate) mod tests {
         assert_eq!(mng.get_name(id4).unwrap(), "tag4");
         assert_eq!(
             mng.get_name(TagId { id: -1 }),
-            Err(ManagerError::NoSuchName)
+            Err(TagManagerError::TagnameInvalid)
         );
         // check get_or_create
         assert_eq!(mng.get_or_create("tag1", PayloadType::None), Ok(id1));
         assert_eq!(
             mng.get_or_create("tag1", PayloadType::Score),
-            Err(ManagerError::IncongruentUpdate)
+            Err(TagManagerError::IncongruentPayloadKind {
+                given: PayloadType::Score,
+                expected: PayloadType::None
+            })
         );
         assert!(mng.get_or_create("tag_new", PayloadType::None).is_ok());
         // TODO: check alias
@@ -304,10 +321,13 @@ pub(crate) mod tests {
         // check uniqueness of default names
         assert_eq!(
             mng.create("author1", "some_domain"),
-            Err(ManagerError::NameAlreadyExists)
+            Err(CreatorManagerError::CreatornameAlreadyExists)
         );
         // check author unknown
-        assert_eq!(mng.get("author_not_known"), Err(ManagerError::NoSuchName));
+        assert_eq!(
+            mng.get("author_not_known"),
+            Err(CreatorManagerError::CreatornameInvalid)
+        );
         // check alias
         assert!(mng.alias(id1, "author_a", "domain2").is_ok());
         assert!(mng.alias(id2, "author_b", "domain1").is_ok());

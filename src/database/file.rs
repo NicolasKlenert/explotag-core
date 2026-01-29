@@ -96,12 +96,12 @@ impl FileHash {
 }
 
 impl Display for FileHash {
+    // Instead of going through each byte, we could also use UpperHex or LowerHex trait of u128
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // as we know that we have 16 real bytes, the encoding takes up 22 bytes
-        let mut buffer = [0; 22];
-        BASE64_URL_SAFE_NO_PAD.encode_slice(self.hash, &mut buffer);
-        // unwrap is save as encoding is always valid utf8
-        f.write_str(from_utf8(&buffer).unwrap())
+        for byte in self.hash {
+            write!(f, "{:02X}", byte)?;
+        }
+        Ok(())
     }
 }
 
@@ -110,12 +110,8 @@ impl FromStr for FileHash {
     type Err = ();
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let mut buffer = [0; 16];
-        // we cap the encoding at 22 bytes, which are at most 17 real bytes.
-        BASE64_URL_SAFE_NO_PAD
-            .decode_slice(&s.as_bytes()[..22], &mut buffer)
-            .map_err(|_| ())?;
-        Ok(FileHash { hash: buffer })
+        let val = u128::from_str_radix(s, 16).map_err(|_| ())?;
+        Ok(FileHash::from_value(val))
     }
 }
 

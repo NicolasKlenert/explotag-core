@@ -7,7 +7,7 @@ use std::path::Path;
 use std::str::{FromStr, from_utf8};
 
 use regex::{CaptureNames, Captures, Regex};
-use serde::ser::SerializeStruct;
+use serde::ser::{SerializeStruct, SerializeTuple};
 
 use crate::constants::{MAX_BYTES_TEMPLATE, MAX_FALLBACKS_PER_INSERTION, MAX_INSERTIONS_PER_RULE};
 use crate::database::parser::Span;
@@ -306,6 +306,61 @@ impl PartialEq for DataCaptureRule {
 
 impl Eq for DataCaptureRule {}
 
+// serde serialize methods
+impl DataCaptureRule {
+    pub fn serialize_as_full_struct<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut state = serializer.serialize_struct("DataCaptureRule", 4)?;
+        state.serialize_field("regex", self.regex.as_str())?;
+        state.serialize_field("tagname", self.tagname.as_str())?;
+        state.serialize_field("payload", self.payload.as_str())?;
+        state.serialize_field("type", self.payload_type.as_str())?;
+        state.end()
+    }
+
+    pub fn serialize_as_min_struct<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        if self.payload_type == PayloadType::None {
+            let mut state = serializer.serialize_struct("DataCaptureRule", 2)?;
+            state.serialize_field("regex", self.regex.as_str())?;
+            state.serialize_field("tagname", self.tagname.as_str())?;
+            state.end()
+        } else {
+            self.serialize_as_full_struct(serializer)
+        }
+    }
+
+    pub fn serialize_as_full_tuple<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut state = serializer.serialize_tuple(4)?;
+        state.serialize_element(self.regex.as_str())?;
+        state.serialize_element(self.tagname.as_str())?;
+        state.serialize_element(self.payload.as_str())?;
+        state.serialize_element(self.payload_type.as_str())?;
+        state.end()
+    }
+
+    pub fn serialize_as_min_tuple<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        if self.payload_type == PayloadType::None {
+            let mut state = serializer.serialize_tuple(2)?;
+            state.serialize_element(self.regex.as_str())?;
+            state.serialize_element(self.tagname.as_str())?;
+            state.end()
+        } else {
+            self.serialize_as_full_tuple(serializer)
+        }
+    }
+}
+
 impl serde::Serialize for DataCaptureRule {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -350,17 +405,32 @@ impl<'de> serde::Deserialize<'de> for DataCaptureRule {
                 A: serde::de::SeqAccess<'de>,
             {
                 let regex = seq
-                    .next_element()?
+                    .next_element::<String>()?
                     .ok_or_else(|| Error::invalid_length(0, &self))?;
                 let tagname = seq
-                    .next_element()?
+                    .next_element::<String>()?
                     .ok_or_else(|| Error::invalid_length(1, &self))?;
-                let payload = seq
-                    .next_element()?
-                    .ok_or_else(|| Error::invalid_length(1, &self))?;
-                let payload_type = seq.next_element()?.unwrap_or("none");
-                DataCaptureRule::new(regex, tagname, payload, payload_type)
-                    .map_err(|_| Error::invalid_value(serde::de::Unexpected::Str(regex), &self))
+                let payload = seq.next_element::<String>()?.unwrap_or_default();
+                let payload_type = seq.next_element::<String>()?.unwrap_or("none".to_string());
+                DataCaptureRule::new(&regex, &tagname, &payload, &payload_type).map_err(|err| {
+                    match err {
+                        DataCaptureRuleError::Unknown
+                        | DataCaptureRuleError::SyntaxError
+                        | DataCaptureRuleError::TooSlow
+                        | DataCaptureRuleError::MaxLengthExceeded
+                        | DataCaptureRuleError::MaxInsertionsExceeded => {
+                            Error::invalid_value(serde::de::Unexpected::Str(&regex), &self)
+                        }
+                        DataCaptureRuleError::InvalidPayloadType => {
+                            Error::invalid_value(serde::de::Unexpected::Str(&payload_type), &self)
+                        }
+                        DataCaptureRuleError::InvalidPayload => {
+                            Error::invalid_value(serde::de::Unexpected::Str(&payload), &self)
+                        }
+                        DataCaptureRuleError::CaptureNotFound
+                        | DataCaptureRuleError::CaptureParseError => unreachable!(),
+                    }
+                })
             }
 
             fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
@@ -377,34 +447,51 @@ impl<'de> serde::Deserialize<'de> for DataCaptureRule {
                             if regex.is_some() {
                                 return Err(Error::duplicate_field("regex"));
                             }
-                            regex = Some(map.next_value()?);
+                            regex = Some(map.next_value::<String>()?);
                         }
                         Field::Tagname => {
                             if tagname.is_some() {
                                 return Err(Error::duplicate_field("tagname"));
                             }
-                            tagname = Some(map.next_value()?);
+                            tagname = Some(map.next_value::<String>()?);
                         }
                         Field::Payload => {
                             if payload.is_some() {
                                 return Err(Error::duplicate_field("payload"));
                             }
-                            payload = Some(map.next_value()?);
+                            payload = Some(map.next_value::<String>()?);
                         }
                         Field::Type => {
                             if payload_type.is_some() {
                                 return Err(Error::duplicate_field("type"));
                             }
-                            payload_type = Some(map.next_value()?);
+                            payload_type = Some(map.next_value::<String>()?);
                         }
                     }
                 }
                 let regex = regex.ok_or_else(|| Error::missing_field("regex"))?;
                 let tagname = tagname.ok_or_else(|| Error::missing_field("tagname"))?;
-                let payload = payload.ok_or_else(|| Error::missing_field("payload"))?;
-                let payload_type = payload_type.unwrap_or("none");
-                DataCaptureRule::new(regex, tagname, payload, payload_type)
-                    .map_err(|_| Error::invalid_value(serde::de::Unexpected::Str(regex), &self))
+                let payload = payload.unwrap_or_default();
+                let payload_type = payload_type.unwrap_or_else(|| "none".to_string());
+                DataCaptureRule::new(&regex, &tagname, &payload, &payload_type).map_err(|err| {
+                    match err {
+                        DataCaptureRuleError::Unknown
+                        | DataCaptureRuleError::SyntaxError
+                        | DataCaptureRuleError::TooSlow
+                        | DataCaptureRuleError::MaxLengthExceeded
+                        | DataCaptureRuleError::MaxInsertionsExceeded => {
+                            Error::invalid_value(serde::de::Unexpected::Str(&regex), &self)
+                        }
+                        DataCaptureRuleError::InvalidPayloadType => {
+                            Error::invalid_value(serde::de::Unexpected::Str(&payload_type), &self)
+                        }
+                        DataCaptureRuleError::InvalidPayload => {
+                            Error::invalid_value(serde::de::Unexpected::Str(&payload), &self)
+                        }
+                        DataCaptureRuleError::CaptureNotFound
+                        | DataCaptureRuleError::CaptureParseError => unreachable!(),
+                    }
+                })
             }
         }
 
@@ -414,41 +501,19 @@ impl<'de> serde::Deserialize<'de> for DataCaptureRule {
 }
 
 impl DataCaptureRule {
-    pub fn load_csv(path: &Path) -> Result<Vec<Self>, Box<dyn Error>> {
-        Self::load_csv_reader(File::open(path)?)
-    }
-
-    pub fn load_csv_reader<R: Read>(reader: R) -> Result<Vec<Self>, Box<dyn Error>> {
-        let mut res = Vec::new();
-        let mut reader = csv::Reader::from_reader(reader);
-        for result in reader.deserialize() {
-            let record: DataCaptureRule = result?;
-            res.push(record);
-        }
-        Ok(res)
-    }
-
-    pub fn save_csv(path: &Path, rules: &Vec<DataCaptureRule>) -> Result<(), Box<dyn Error>> {
-        Self::save_csv_writer(File::create(path)?, rules)
-    }
-
-    pub fn save_csv_writer<W: Write>(
-        writer: W,
-        rules: &Vec<DataCaptureRule>,
-    ) -> Result<(), Box<dyn Error>> {
-        let mut writer = csv::Writer::from_writer(writer);
-        for rule in rules {
-            writer.serialize(rule)?;
-        }
-        Ok(())
-    }
-
     pub fn new(
         pattern: &str,
         tagname: &str,
         payload: &str,
         payload_type: &str,
     ) -> Result<Self, DataCaptureRuleError> {
+        let payload_type = payload_type
+            .parse()
+            .map_err(|_| DataCaptureRuleError::InvalidPayloadType)?;
+        // payload must be empty if payload_type is none
+        if !payload.is_empty() && payload_type == PayloadType::None {
+            return Err(DataCaptureRuleError::InvalidPayload);
+        }
         Ok(Self {
             regex: Regex::new(pattern).map_err(|err| match err {
                 regex::Error::Syntax(_) => DataCaptureRuleError::SyntaxError,
@@ -457,10 +522,12 @@ impl DataCaptureRule {
             })?,
             tagname: tagname.parse()?,
             payload: payload.parse()?,
-            payload_type: payload_type
-                .parse()
-                .map_err(|_| DataCaptureRuleError::InvalidPayloadType)?,
+            payload_type,
         })
+    }
+
+    pub fn no_payload(pattern: &str, tagname: &str) -> Result<Self, DataCaptureRuleError> {
+        Self::new(pattern, tagname, "", "")
     }
 
     /**
@@ -480,6 +547,59 @@ impl DataCaptureRule {
     }
 }
 
+/**
+ * Wrapper around a list of DataCaptureRules
+ */
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct DataCaptureRules {
+    rules: Vec<DataCaptureRule>,
+}
+
+impl DataCaptureRules {
+    pub fn new(rules: Vec<DataCaptureRule>) -> Self {
+        DataCaptureRules { rules }
+    }
+
+    pub fn load_csv(path: &Path) -> Result<Self, std::io::Error> {
+        Self::load_csv_reader(File::open(path)?)
+    }
+
+    pub fn load_csv_reader<R: Read>(reader: R) -> Result<Self, std::io::Error> {
+        let mut res = Vec::new();
+        let mut reader = csv::Reader::from_reader(reader);
+        for result in reader.deserialize() {
+            let record: DataCaptureRule = result?;
+            res.push(record);
+        }
+        Ok(DataCaptureRules { rules: res })
+    }
+
+    pub fn save_csv(&self, path: &Path) -> Result<(), std::io::Error> {
+        Self::save_csv_writer(self, File::create(path)?)
+    }
+
+    pub fn save_csv_writer<W: Write>(&self, writer: W) -> Result<(), std::io::Error> {
+        let mut writer = csv::Writer::from_writer(writer);
+        for rule in self.rules.iter() {
+            writer.serialize(rule)?;
+        }
+        Ok(())
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, DataCaptureRule> {
+        self.rules.iter()
+    }
+}
+
+impl IntoIterator for DataCaptureRules {
+    type Item = DataCaptureRule;
+    type IntoIter = <Vec<DataCaptureRule> as IntoIterator>::IntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.rules.into_iter()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{Cursor, Seek};
@@ -488,7 +608,7 @@ mod tests {
 
     use crate::{
         constants::MAX_BYTES_TEMPLATE,
-        datacatpure::{DataCaptureRule, InsertionTemplate},
+        datacatpure::{DataCaptureRule, DataCaptureRules, InsertionTemplate},
     };
 
     #[test]
@@ -526,9 +646,33 @@ mod tests {
     }
 
     #[test]
-    fn test_capture_rules_io() {
+    fn test_capture_rule_constructor() {
+        assert!(
+            DataCaptureRule::new(
+                r"(?<year>\d{4})-(?<month>\d{2})(-(?<day>\d{2}))?",
+                "date:created",
+                "{@year}-{@month}-{@day|?}",
+                "date",
+            )
+            .is_ok()
+        );
+
+        // payload but payload type is none
+        assert!(
+            DataCaptureRule::new(
+                r"/(photos|videos|documents|audio)/",
+                "category",
+                "{@1}",
+                "none",
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn test_capture_rules_csv() {
         let mut buffer = Cursor::new(Vec::new());
-        let rules = vec![
+        let rules = DataCaptureRules::new(vec![
             DataCaptureRule::new(
                 r"(?<year>\d{4})-(?<month>\d{2})(-(?<day>\d{2}))?",
                 "date:created",
@@ -537,27 +681,88 @@ mod tests {
             )
             .unwrap(),
             DataCaptureRule::new(r"drawn_by_(\w+)_", "author", "{@1}", "creator").unwrap(),
-            DataCaptureRule::new(r"\.(?<lang>en|de|fr|es|it|ja|zh)\.", "{@lang}", "", "none")
-                .unwrap(),
-            DataCaptureRule::new(
+            DataCaptureRule::no_payload(r"\.(?<lang>en|de|fr|es|it|ja|zh)\.", "{@lang}").unwrap(),
+            DataCaptureRule::no_payload(
                 r"/camera/(?<brand>[A-Z]+)/(?<model>[A-Z0-9_-]+)/",
                 "camera:{@brand}:{@model}",
-                "",
-                "none",
             )
             .unwrap(),
-            DataCaptureRule::new(
-                r"/(photos|videos|documents|audio)/",
-                "category",
-                "{@1}",
-                "none",
-            )
-            .unwrap(),
-        ];
-        DataCaptureRule::save_csv_writer(&mut buffer, &rules).expect("should work");
+            DataCaptureRule::no_payload(r"/(photos|videos|documents|audio)/", "category:{@1}")
+                .unwrap(),
+        ]);
+        rules.save_csv_writer(&mut buffer).expect("test");
         // reset to start
         buffer.rewind().unwrap();
-        let result = DataCaptureRule::load_csv_reader(&mut buffer).expect("should work");
+        let result = DataCaptureRules::load_csv_reader(&mut buffer).expect("test");
         assert_eq!(rules, result);
+    }
+
+    #[test]
+    fn test_capture_rule_json() {
+        let rules = [
+            DataCaptureRule::new(
+                r"(?<year>\d{4})-(?<month>\d{2})(-(?<day>\d{2}))?",
+                "date:created",
+                "{@year}-{@month}-{@day|?}",
+                "date",
+            )
+            .unwrap(),
+            DataCaptureRule::new(r"drawn_by_(\w+)_", "author", "{@1}", "creator").unwrap(),
+            DataCaptureRule::no_payload(r"\.(?<lang>en|de|fr|es|it|ja|zh)\.", "{@lang}").unwrap(),
+            DataCaptureRule::no_payload(
+                r"/camera/(?<brand>[A-Z]+)/(?<model>[A-Z0-9_-]+)/",
+                "camera:{@brand}:{@model}",
+            )
+            .unwrap(),
+            DataCaptureRule::no_payload(r"/(photos|videos|documents|audio)/", "category").unwrap(),
+        ];
+
+        let mut buffer = Cursor::new(Vec::new());
+        for i in 0..4 {
+            for rule in rules.iter() {
+                buffer.rewind().expect("test");
+                buffer.get_mut().clear();
+                // bracket to drop serializer
+                {
+                    let mut ser = serde_json::Serializer::new(&mut buffer);
+                    match i {
+                        0 => rule.serialize_as_full_struct(&mut ser).expect("test"),
+                        1 => rule.serialize_as_min_struct(&mut ser).expect("test"),
+                        2 => rule.serialize_as_full_tuple(&mut ser).expect("test"),
+                        3 => rule.serialize_as_min_tuple(&mut ser).expect("test"),
+                        _ => panic!("should be unreachable"),
+                    }
+                }
+
+                let string_result = std::str::from_utf8(buffer.get_ref()).expect("test");
+                let result: DataCaptureRule = serde_json::from_str(string_result).expect("test");
+                assert_eq!(rule, &result);
+            }
+        }
+    }
+
+    #[test]
+    fn test_capture_rules_json() {
+        let rules = DataCaptureRules::new(vec![
+            DataCaptureRule::new(
+                r"(?<year>\d{4})-(?<month>\d{2})(-(?<day>\d{2}))?",
+                "date:created",
+                "{@year}-{@month}-{@day|?}",
+                "date",
+            )
+            .unwrap(),
+            DataCaptureRule::new(r"drawn_by_(\w+)_", "author", "{@1}", "creator").unwrap(),
+            DataCaptureRule::no_payload(r"\.(?<lang>en|de|fr|es|it|ja|zh)\.", "{@lang}").unwrap(),
+            DataCaptureRule::no_payload(
+                r"/camera/(?<brand>[A-Z]+)/(?<model>[A-Z0-9_-]+)/",
+                "camera:{@brand}:{@model}",
+            )
+            .unwrap(),
+            DataCaptureRule::no_payload(r"/(photos|videos|documents|audio)/", "category").unwrap(),
+        ]);
+
+        let serde_struct = serde_json::to_string(&rules).expect("test");
+        let de_struct: DataCaptureRules = serde_json::from_str(&serde_struct).expect("test");
+        assert_eq!(rules, de_struct);
     }
 }

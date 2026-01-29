@@ -14,11 +14,12 @@ use rusqlite::{
 use score::Score;
 use time::Time;
 
-use crate::database::tag::{
-    creator::CreatorId,
-    integer::Integer,
-    manager::{CreatorManager, ManagerError},
-    stringcontainer::StringContainer,
+use crate::{
+    database::tag::{
+        creator::CreatorId, integer::Integer, manager::CreatorManager,
+        stringcontainer::StringContainer,
+    },
+    error::CreatorManagerError,
 };
 
 use super::statement::SqlStatement;
@@ -213,7 +214,7 @@ impl FromStr for PayloadType {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s {
-            "none" => PayloadType::None,
+            "" | "none" => PayloadType::None,
             "integer" => PayloadType::Integer,
             "score" => PayloadType::Score,
             "string" => PayloadType::String,
@@ -341,7 +342,7 @@ impl NamedPayload {
         }
     }
 
-    pub fn resolve<T: CreatorManager>(self, mng: &T) -> Result<Payload, ManagerError> {
+    pub fn resolve<T: CreatorManager>(self, mng: &T) -> Result<Payload, CreatorManagerError> {
         Ok(match self {
             NamedPayload::None(val) => Payload::None(val),
             NamedPayload::Integer(val) => Payload::Integer(val),
@@ -358,7 +359,7 @@ impl NamedPayload {
         self,
         mng: &T,
         default_creator_domain: &str,
-    ) -> Result<Payload, ManagerError> {
+    ) -> Result<Payload, CreatorManagerError> {
         Ok(match self {
             NamedPayload::None(val) => Payload::None(val),
             NamedPayload::Integer(val) => Payload::Integer(val),
