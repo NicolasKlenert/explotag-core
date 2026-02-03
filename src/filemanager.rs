@@ -121,18 +121,85 @@ impl FileManager {
     }
 }
 
+pub struct ProgressInfo {
+    current: u64,
+    total: u64,
+}
+
 pub mod utils {
-    use std::{fs::File, io::Read, path::Path};
+    use std::{
+        fs::{self, File},
+        io::{self, Read, Write},
+        path::Path,
+    };
+
+    use crate::filemanager::ProgressInfo;
 
     pub fn reference_file(from: &Path, to: &Path) {
         todo!()
     }
-    pub fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
-        // for now we assume same mounting points
-        println!("from: {:?}", from);
-        println!("to: {:?}", to);
-        std::fs::rename(from, to)
+
+    /**
+     * Moves file, works for different mounting points by copying and deleting file.
+     * No progress information can be created as fs::copy is used.
+     */
+    pub fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+        let result = fs::rename(from, to);
+        let Err(err) = result else { return Ok(()) };
+        if err.kind() == io::ErrorKind::CrossesDevices {
+            // different mounting points, we need to copy and delete
+            fs::copy(from, to)?;
+            fs::remove_file(from)
+        } else {
+            Err(err)
+        }
     }
+
+    /**
+     * Moves file; works for different mounting points by copying and deleting file.
+     * Progress information is streamed.
+     *
+     * A function callback is used, but a "Sender" trait would also work!
+     * The callback takes progress information and shall return a boolean.
+     * If the boolean is true, the copying of the file is aborted and an error is returned.
+     *
+     * PERF: This version is noticable slower than move_file and might not be the correct choice.
+     */
+    pub fn move_file_with_progress(
+        from: &Path,
+        to: &Path,
+        mut send: impl FnMut(ProgressInfo) -> bool,
+    ) -> io::Result<()> {
+        let result = fs::rename(from, to);
+        let Err(err) = result else { return Ok(()) };
+        if err.kind() == io::ErrorKind::CrossesDevices {
+            // different mounting points, we need to copy and delete
+            let mut from_file = File::open(from)?;
+            let mut to_file = File::create_new(to)?;
+            let total = from_file.metadata()?.len();
+            let mut current = 0;
+            let mut buf = [0; 1024 * 16];
+            loop {
+                let read_bytes = from_file.read(&mut buf)?;
+                if read_bytes == 0 {
+                    break;
+                }
+                let written_bytes = to_file.write(&buf[..read_bytes])?;
+                if written_bytes != read_bytes {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                current += written_bytes as u64;
+                let abort = send(ProgressInfo { current, total });
+                if abort {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+            }
+            Ok(())
+        } else {
+            Err(err)
+        }
+    }
+
     pub fn delete_file(path: &Path) {
         todo!()
     }
@@ -166,19 +233,19 @@ pub mod utils {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::File;
     use std::io::Write;
+    use std::{fs::File, path::PathBuf};
 
-    use tempfile::tempdir;
+    use tempfile::{NamedTempFile, tempdir};
 
     use crate::{
         database::file::FileHash,
         filemanager::{FileManager, utils},
+        mounts::mountinfos,
     };
 
     #[test]
     fn test_move_file() {
-        // TODO: test different mounting points
         let appdir = tempdir().expect("could not create temp dir");
         let filedir = tempdir().expect("could not create temp dir");
         let filepath = filedir.path().join("temp_note.txt");
@@ -239,5 +306,37 @@ mod tests {
                 equal
             );
         }
+    }
+
+    fn get_two_mounts() -> Option<(PathBuf, PathBuf)> {
+        let mounts = mountinfos().expect("test");
+        let mut mount1 = None;
+        let mut mount2 = None;
+        for mount in mounts {
+            if mount.readonly.is_none_or(|val| !val) {
+                if mount1.is_none() {
+                    mount1 = Some(mount.path.clone());
+                } else if mount2.is_none() {
+                    mount2 = Some(mount.path.clone());
+                    break;
+                }
+            }
+        }
+        Some((mount1?, mount2?))
+    }
+
+    #[test]
+    fn test_move_file_different_mounts() {
+        let Some((mount1, mount2)) = get_two_mounts() else {
+            return;
+        };
+        let mut from = NamedTempFile::new_in(mount1).expect("test");
+        writeln!(from, "Some content for tmp file!").expect("could not write into file");
+        let to = mount2.join(from.path().file_name().expect("test"));
+        utils::move_file(from.path(), &to).expect("test");
+        assert!(to.exists());
+        // move file back so we clear it correctly
+        utils::move_file(&to, from.path()).expect("test");
+        from.close().expect("test");
     }
 }

@@ -7,6 +7,7 @@ pub mod datamanager;
 pub mod error;
 pub mod filemanager;
 mod list;
+pub mod mounts;
 pub mod multivec;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

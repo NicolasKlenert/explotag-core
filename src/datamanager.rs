@@ -198,7 +198,7 @@ impl DataManager {
         path: &Path,
         rules: &DataCaptureRules,
     ) -> Result<(FileData, ImportData), DataError> {
-        // TODO: add the thumbnails and already exisiting tags to it! -> Should tags be unique? Would be easier that way!
+        // TODO: add the thumbnails and already exisiting tags to it!
         // WE DO NOT OVERWRITE EXISITING DATA! --> insead we have a special status for them in ImportData!
         let (file, mut import) = self.take_file(path)?;
         // add tags corresponding to file paths (also we CAN check for file signatures: https://en.wikipedia.org/wiki/List_of_file_signatures)
