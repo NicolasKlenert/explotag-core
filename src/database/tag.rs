@@ -14,13 +14,7 @@ use rusqlite::{
 use score::Score;
 use time::Time;
 
-use crate::{
-    database::tag::{
-        creator::CreatorId, integer::Integer, manager::CreatorManager,
-        stringcontainer::StringContainer,
-    },
-    error::CreatorManagerError,
-};
+use crate::database::tag::{integer::Integer, stringcontainer::StringContainer};
 
 use super::statement::SqlStatement;
 use super::{
@@ -29,7 +23,6 @@ use super::{
 };
 
 pub mod component;
-pub mod creator;
 pub mod date;
 pub mod daterange;
 pub mod datetime;
@@ -67,11 +60,11 @@ impl Tag {
 pub struct NamedTag {
     //PERF: we might want to use SmartString
     pub tagname: String,
-    pub payload: NamedPayload,
+    pub payload: Payload,
 }
 
 impl NamedTag {
-    pub fn new(tagname: String, payload: NamedPayload) -> Self {
+    pub fn new(tagname: String, payload: Payload) -> Self {
         Self { tagname, payload }
     }
 }
@@ -126,7 +119,7 @@ pub trait ToRaw: Sized + bytemuck::NoUninit {
 // PERFORMANCE: For ease of use, we should act on Strings the whole time UNTIL we need to parse it in DB.
 // PERFORMANCE: This might be a tad slow but the ergonomics are so much better?! -> DB needs to act differently depending on payload...
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, serde::Serialize, serde::Deserialize)]
 pub enum Payload {
     None(NoPayload),
     Integer(Integer),
@@ -135,19 +128,6 @@ pub enum Payload {
     Date(Date),
     Time(Time),
     DateTime(DateTime),
-    Creator(CreatorId),
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, serde::Serialize, serde::Deserialize)]
-pub enum NamedPayload {
-    None(NoPayload),
-    Integer(Integer),
-    Score(Score),
-    String(StringContainer),
-    Date(Date),
-    Time(Time),
-    DateTime(DateTime),
-    Creator(String),
 }
 
 impl Display for Payload {
@@ -160,22 +140,6 @@ impl Display for Payload {
             Payload::Date(val) => write!(f, "{}", val),
             Payload::Time(val) => write!(f, "{}", val),
             Payload::DateTime(val) => write!(f, "{}", val),
-            Payload::Creator(val) => write!(f, "{}", val),
-        }
-    }
-}
-
-impl Display for NamedPayload {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            NamedPayload::None(_) => Ok(()),
-            NamedPayload::Integer(val) => write!(f, "{}", val),
-            NamedPayload::Score(val) => write!(f, "{}", val),
-            NamedPayload::String(val) => write!(f, "{}", val),
-            NamedPayload::Date(val) => write!(f, "{}", val),
-            NamedPayload::Time(val) => write!(f, "{}", val),
-            NamedPayload::DateTime(val) => write!(f, "{}", val),
-            NamedPayload::Creator(val) => write!(f, "{}", val),
         }
     }
 }
@@ -260,18 +224,15 @@ impl PayloadType {
     /**
      * Try to parse a string to the specified payload
      */
-    pub fn parse(&self, text: &str) -> Result<NamedPayload, ()> {
+    pub fn parse(&self, text: &str) -> Result<Payload, ()> {
         match self {
-            PayloadType::None => Ok(NamedPayload::None(NoPayload::new())),
-            PayloadType::Integer => Ok(NamedPayload::Integer(text.parse().map_err(|_| ())?)),
-            PayloadType::Score => Ok(NamedPayload::Score(text.parse().map_err(|_| ())?)),
-            PayloadType::String => Ok(NamedPayload::String(
-                text.parse().expect("no error possible"),
-            )),
-            PayloadType::Date => Ok(NamedPayload::Date(text.parse().map_err(|_| ())?)),
+            PayloadType::None => Ok(Payload::None(NoPayload::new())),
+            PayloadType::Integer => Ok(Payload::Integer(text.parse().map_err(|_| ())?)),
+            PayloadType::Score => Ok(Payload::Score(text.parse().map_err(|_| ())?)),
+            PayloadType::String => Ok(Payload::String(text.parse().expect("no error possible"))),
+            PayloadType::Date => Ok(Payload::Date(text.parse().map_err(|_| ())?)),
             // PayloadType::Time => Ok(Payload::Time(text.parse::<Time>()?)),
             // PayloadType::DateTime => Ok(Payload::DateTime(text.parse::<DateTime>()?)),
-            PayloadType::Creator => Ok(NamedPayload::Creator(text.to_owned())),
             //--> it would be nice if parsing would not only differentiate between types but would also have
             // data which tag we are looking at (tagid as parameter) --> if we want to allow generic string enums...
             _ => todo!(),
@@ -285,7 +246,6 @@ impl PayloadType {
             PayloadType::Score => Score::TABLE,
             PayloadType::String => StringContainer::TABLE,
             PayloadType::Date => Date::TABLE,
-            PayloadType::Creator => CreatorId::TABLE,
             _ => todo!(),
         }
     }
@@ -297,7 +257,6 @@ impl PayloadType {
             PayloadType::Score => Score::PERMISSIVE_COMPARISON,
             PayloadType::String => StringContainer::PERMISSIVE_COMPARISON,
             PayloadType::Date => Date::PERMISSIVE_COMPARISON,
-            PayloadType::Creator => CreatorId::PERMISSIVE_COMPARISON,
             _ => todo!(),
         }
     }
@@ -320,7 +279,6 @@ impl PayloadType {
             PayloadType::Date => Ok(Payload::Date(Date::from_raw(blob)?)),
             PayloadType::Time => Ok(Payload::Time(Time::from_raw(blob)?)),
             PayloadType::DateTime => Ok(Payload::DateTime(DateTime::from_raw(blob)?)),
-            PayloadType::Creator => Ok(Payload::Creator(CreatorId::from_raw(blob)?)),
             _ => todo!(),
         }
     }
@@ -340,54 +298,6 @@ impl<'a> BuildSQL<'a> for PayloadTypeColumns {
     }
 }
 
-impl NamedPayload {
-    // DERIVE: could be implemented by strum::EnumDiscriminant (for example)
-    pub fn discriminant(&self) -> PayloadType {
-        match self {
-            NamedPayload::None(_) => PayloadType::None,
-            NamedPayload::Integer(_) => PayloadType::Integer,
-            NamedPayload::Score(_) => PayloadType::Score,
-            NamedPayload::String(_) => PayloadType::String,
-            NamedPayload::Date(_) => PayloadType::Date,
-            NamedPayload::Time(_) => PayloadType::Time,
-            NamedPayload::DateTime(_) => PayloadType::DateTime,
-            NamedPayload::Creator(_) => PayloadType::Creator,
-        }
-    }
-
-    pub fn resolve<T: CreatorManager>(self, mng: &T) -> Result<Payload, CreatorManagerError> {
-        Ok(match self {
-            NamedPayload::None(val) => Payload::None(val),
-            NamedPayload::Integer(val) => Payload::Integer(val),
-            NamedPayload::Score(val) => Payload::Score(val),
-            NamedPayload::String(val) => Payload::String(val),
-            NamedPayload::Date(val) => Payload::Date(val),
-            NamedPayload::Time(val) => Payload::Time(val),
-            NamedPayload::DateTime(val) => Payload::DateTime(val),
-            NamedPayload::Creator(val) => Payload::Creator(mng.get(&val)?),
-        })
-    }
-
-    pub fn upsert<T: CreatorManager>(
-        self,
-        mng: &T,
-        default_creator_domain: &str,
-    ) -> Result<Payload, CreatorManagerError> {
-        Ok(match self {
-            NamedPayload::None(val) => Payload::None(val),
-            NamedPayload::Integer(val) => Payload::Integer(val),
-            NamedPayload::Score(val) => Payload::Score(val),
-            NamedPayload::String(val) => Payload::String(val),
-            NamedPayload::Date(val) => Payload::Date(val),
-            NamedPayload::Time(val) => Payload::Time(val),
-            NamedPayload::DateTime(val) => Payload::DateTime(val),
-            NamedPayload::Creator(val) => {
-                Payload::Creator(mng.get_or_create(&val, default_creator_domain)?)
-            }
-        })
-    }
-}
-
 impl Payload {
     // DERIVE: could be implemented by strum::EnumDiscriminant (for example)
     pub fn discriminant(&self) -> PayloadType {
@@ -399,7 +309,6 @@ impl Payload {
             Payload::Date(_) => PayloadType::Date,
             Payload::Time(_) => PayloadType::Time,
             Payload::DateTime(_) => PayloadType::DateTime,
-            Payload::Creator(_) => PayloadType::Creator,
         }
     }
 
@@ -417,20 +326,6 @@ impl Payload {
 
     pub fn from_blob(payload_type: PayloadType, blob: &[u8]) -> Result<Self, TagError> {
         payload_type.with_raw(blob)
-    }
-
-    //TODO: to and from raw might be not used anymore. It was once used for DateTime but now with multiple columns, this is not wanted anymore.
-    //TODO: at least not for all payload. So this should be removed!
-    pub fn to_blob(&self) -> &[u8] {
-        match self {
-            Payload::None(none) => none.to_raw(),
-            Payload::Score(score) => score.to_raw(),
-            Payload::Date(date) => date.to_raw(),
-            Payload::Time(time) => time.to_raw(),
-            Payload::DateTime(datetime) => datetime.to_raw(),
-            Payload::Creator(creator) => creator.to_raw(),
-            _ => todo!(),
-        }
     }
 
     // pub fn build_sql<'a>(&'a self, inserter: &mut SqlStatement<'a>) {

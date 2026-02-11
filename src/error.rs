@@ -2,11 +2,7 @@ use subenum::subenum;
 
 use crate::database::tag::PayloadType;
 
-#[subenum(
-    TagManagerError(derive(Copy, Clone, PartialEq, Eq)),
-    CreatorManagerError(derive(Copy, Clone, PartialEq, Eq)),
-    FileManagerError
-)]
+#[subenum(TagManagerError(derive(Copy, Clone, PartialEq, Eq)), FileManagerError)]
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {
     #[error("IO error occured")]
@@ -16,7 +12,7 @@ pub enum DataError {
     #[subenum(FileManagerError)]
     FileContentError,
     #[error("Database error occured")]
-    #[subenum(TagManagerError, CreatorManagerError)]
+    #[subenum(TagManagerError)]
     DBError,
     #[error("Tagname already exists")]
     #[subenum(TagManagerError)]
@@ -39,15 +35,6 @@ pub enum DataError {
         given: PayloadType,
         expected: PayloadType,
     },
-    #[error("Creator name already exists")]
-    #[subenum(CreatorManagerError)]
-    CreatornameAlreadyExists,
-    #[error("Creator name does not exist")]
-    #[subenum(CreatorManagerError)]
-    CreatornameInvalid,
-    #[error("Creator name does not exist")]
-    #[subenum(CreatorManagerError)]
-    CreatorIdInvalid,
     #[error("Capture Rule invalid")]
     CaptureRuleInvalid,
     #[error("Fatal Error: Hash Collision detected. That should NEVER happen!")]

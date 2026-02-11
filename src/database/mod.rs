@@ -30,11 +30,8 @@ pub mod tag;
 use core::panic;
 use std::{
     error::Error,
-    fs::File,
-    io::BufRead,
     path::{Path, PathBuf},
     str::FromStr,
-    time::SystemTime,
 };
 
 use column::{CreateSet, SqlColumn, ToSqlInsertionParam};
@@ -42,27 +39,19 @@ use file::{FileHash, FileId, FileModified};
 use parser::ParseError;
 use query::{Query, tag::TagQuery};
 use statement::{BuildSQL, SqlStatement, delcat, join::JoinExt};
-use tag::{
-    Payload, PayloadType, Tag, TagId, creator::CreatorId, date::Date, manager::CreatorManager,
-    manager::TagManager, none::NoPayload,
-};
+use tag::{Payload, PayloadType, Tag, TagId, date::Date, manager::TagManager, none::NoPayload};
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, ToSql, fallible_iterator::FallibleIterator,
 };
-use time::error::Parse;
 
 use crate::{
-    database::tag::{
-        NamedPayload, NamedTag, integer::Integer, manager, score::Score,
-        stringcontainer::StringContainer,
-    },
+    database::tag::{integer::Integer, stringcontainer::StringContainer},
     datamanager::FileData,
-    error::{CreatorManagerError, DataError, TagManagerError},
-    filemanager::FileManager,
+    error::{DataError, TagManagerError},
 };
-use csv::{self, Writer};
+use csv::{self};
 
 /**
  * This is different to SqlType, as null can not be an affinity
@@ -164,7 +153,7 @@ impl Database {
                     kind.parse(payload_string)
                         .map_err(|_| "Payload could not be parsed")?
                 }
-                None => NamedPayload::None(NoPayload::new()),
+                None => Payload::None(NoPayload::new()),
             };
 
             // check if filename exists, if not create
@@ -184,11 +173,6 @@ impl Database {
                     // TODO: map error for real
                     <Box<dyn Error>>::from("Detected Payload Type does not coincide with Tag Type")
                 })?;
-            // check if payload exists, if not create
-            let payload = self.upsert_payload(payload).map_err(|_| {
-                // TODO: map error for real
-                <Box<dyn Error>>::from("Payload Upsert Error")
-            })?;
             self.add_tag(fileid, tagid, &payload)
                 .map_err(|_| "Tag could not be added")?;
         }
@@ -221,7 +205,7 @@ impl Database {
                     kind.parse(payload_string)
                         .map_err(|_| "Payload could not be parsed")?
                 }
-                None => NamedPayload::None(NoPayload::new()),
+                None => Payload::None(NoPayload::new()),
             };
 
             // check if filename exists, if not error
@@ -236,11 +220,6 @@ impl Database {
                     expected: kind,
                 }));
             }
-            // resolve payload
-            let payload = self.resolve_payload(payload).map_err(|_| {
-                // TODO: map error for real
-                <Box<dyn Error>>::from("Payload Resolve Error")
-            })?;
             // check tag
             if !self.has_tag(fileid, tagid, &payload) {
                 return Ok(false);
@@ -401,14 +380,6 @@ impl Database {
         <Self as TagManager>::get_or_create(self, tag, kind)
     }
 
-    pub fn resolve_payload(&self, payload: NamedPayload) -> Result<Payload, CreatorManagerError> {
-        payload.resolve(self)
-    }
-
-    pub fn upsert_payload(&self, payload: NamedPayload) -> Result<Payload, CreatorManagerError> {
-        payload.upsert(self, "default")
-    }
-
     pub fn add_string_tag(
         &self,
         file: FileId,
@@ -436,12 +407,12 @@ impl Database {
         &self,
         file: FileId,
         tag: &str,
-        payload: &NamedPayload,
+        payload: &Payload,
     ) -> Result<(), TagManagerError> {
         todo!()
     }
 
-    pub fn has_tag_named(&self, file: FileId, tag: &str, payload: &NamedPayload) -> bool {
+    pub fn has_tag_named(&self, file: FileId, tag: &str, payload: &Payload) -> bool {
         todo!()
         // let mut creator = SqlStatement::new();
         // let query = TagQuery::equal(file, tag, payload.clone());
@@ -510,7 +481,6 @@ impl Database {
             Payload::Date(val) => self.add_tag_generic(file, tag, val),
             Payload::Time(val) => self.add_tag_generic(file, tag, val),
             Payload::DateTime(val) => self.add_tag_generic(file, tag, val),
-            Payload::Creator(val) => self.add_tag_generic(file, tag, val),
         }
     }
 
@@ -854,19 +824,8 @@ impl Database {
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS tag (
                 id          INTEGER PRIMARY KEY,
-                components  INTEGER NOT NULL,
+                display     INTEGER UNIQUE,
                 type        INTEGER NOT NULL
-            )",
-            (),
-        )?;
-
-        self.conn.execute(
-            "CREATE TABLE IF NOT EXISTS tagcomponents (
-                tagid      INTEGER NOT NULL,
-                position    INTEGER NOT NULL,
-                name        TEXT,
-                PRIMARY KEY (tagid, position),
-                FOREIGN KEY (tagid) REFERENCES tag (id)
             )",
             (),
         )?;
@@ -917,7 +876,6 @@ impl Database {
         self.create_table::<Date>()?;
         self.create_table::<Integer>()?;
         self.create_table::<StringContainer>()?;
-        self.create_table::<CreatorId>()?;
 
         Ok(())
     }
@@ -976,21 +934,19 @@ impl TagManager for Database {
     }
 
     fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
-        todo!()
-        // self.conn
-        //     .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")
-        //     .unwrap()
-        //     .query_row((name,), |row| Ok((row.get("id")?, row.get("type")?)))
-        //     .map_err(|err|{
-        //         match err {
-        //             rusqlite::Error::QueryReturnedNoRows => TagManagerError::TagnameInvalid,
-        //             _ => TagManagerError::DBError,
-        //         }
-        //     })
+        self.conn
+            .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")
+            .unwrap()
+            .query_row((name,), |row| Ok((row.get("id")?, row.get("type")?)))
+            .map_err(|err|{
+                match err {
+                    rusqlite::Error::QueryReturnedNoRows => TagManagerError::TagnameInvalid,
+                    _ => TagManagerError::DBError,
+                }
+            })
     }
     fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
-        // self.get_name(id)
-        todo!()
+        self.get_name(id)
     }
     fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError> {
         self.create_tag(name, payload_type)
@@ -1003,108 +959,108 @@ impl TagManager for Database {
     }
 }
 
-impl CreatorManager for Database {
-    fn get(&self, name: &str) -> Result<CreatorId, CreatorManagerError> {
-        self.conn
-            .prepare("SELECT c.id FROM creatoralias ca JOIN creator c ON c.id = ca.creatorid WHERE ca.name = ?1 LIMIT 1")
-            .unwrap()
-            .query_row((name,), |row| row.get("id"))
-            .map_err(|err|{
-                match err {
-                    rusqlite::Error::QueryReturnedNoRows => CreatorManagerError::CreatornameInvalid,
-                    _ => CreatorManagerError::DBError,
-                }
-            })
-    }
+// impl CreatorManager for Database {
+//     fn get(&self, name: &str) -> Result<CreatorId, CreatorManagerError> {
+//         self.conn
+//             .prepare("SELECT c.id FROM creatoralias ca JOIN creator c ON c.id = ca.creatorid WHERE ca.name = ?1 LIMIT 1")
+//             .unwrap()
+//             .query_row((name,), |row| row.get("id"))
+//             .map_err(|err|{
+//                 match err {
+//                     rusqlite::Error::QueryReturnedNoRows => CreatorManagerError::CreatornameInvalid,
+//                     _ => CreatorManagerError::DBError,
+//                 }
+//             })
+//     }
 
-    fn get_with_domain(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError> {
-        self.conn
-            .prepare("SELECT c.id FROM creatoralias ca JOIN creator c ON c.id = ca.creatorid WHERE ca.name = ?1 AND ca.domain = ?2 LIMIT 1")
-            .unwrap()
-            .query_row((name, domain), |row| row.get("id"))
-            .map_err(|err|{
-                match err {
-                    rusqlite::Error::QueryReturnedNoRows => CreatorManagerError::CreatornameInvalid,
-                    _ => CreatorManagerError::DBError,
-                }
-            })
-    }
+//     fn get_with_domain(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError> {
+//         self.conn
+//             .prepare("SELECT c.id FROM creatoralias ca JOIN creator c ON c.id = ca.creatorid WHERE ca.name = ?1 AND ca.domain = ?2 LIMIT 1")
+//             .unwrap()
+//             .query_row((name, domain), |row| row.get("id"))
+//             .map_err(|err|{
+//                 match err {
+//                     rusqlite::Error::QueryReturnedNoRows => CreatorManagerError::CreatornameInvalid,
+//                     _ => CreatorManagerError::DBError,
+//                 }
+//             })
+//     }
 
-    fn get_name(&self, id: CreatorId) -> Result<String, CreatorManagerError> {
-        self.conn
-            .prepare("SELECT ca.name FROM creatoralias ca JOIN creator c ON ca.id = c.display WHERE c.id = ?1 LIMIT 1")
-            .unwrap()
-            .query_row((id,), |row| row.get("name"))
-            .map_err(|err| {
-                match err {
-                    rusqlite::Error::QueryReturnedNoRows => CreatorManagerError::CreatorIdInvalid,
-                    _ => CreatorManagerError::DBError,
-                }
-            })
-    }
+//     fn get_name(&self, id: CreatorId) -> Result<String, CreatorManagerError> {
+//         self.conn
+//             .prepare("SELECT ca.name FROM creatoralias ca JOIN creator c ON ca.id = c.display WHERE c.id = ?1 LIMIT 1")
+//             .unwrap()
+//             .query_row((id,), |row| row.get("name"))
+//             .map_err(|err| {
+//                 match err {
+//                     rusqlite::Error::QueryReturnedNoRows => CreatorManagerError::CreatorIdInvalid,
+//                     _ => CreatorManagerError::DBError,
+//                 }
+//             })
+//     }
 
-    fn create(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError> {
-        if self.conn
-            .prepare("SELECT 1 FROM creatoralias ca JOIN creator c ON ca.id = c.display WHERE ca.name = ?1 LIMIT 1")
-            .unwrap()
-            .exists((name,))
-            .map_err(|_| CreatorManagerError::DBError)? {
-                return Err(CreatorManagerError::CreatornameAlreadyExists);
-            }
-        self.conn
-            .execute("BEGIN", ())
-            .map_err(|_| CreatorManagerError::DBError)?;
-        let creator_id = self
-            .conn
-            .prepare("INSERT INTO creator (display) VALUES (NULL)")
-            .unwrap()
-            .insert(())
-            .map_err(|_| CreatorManagerError::DBError)?;
-        let alias_id = self
-            .conn
-            .prepare("INSERT INTO creatoralias (creatorid, name, domain) VALUES (?1, ?2, ?3)")
-            .unwrap()
-            .insert((creator_id, name, domain))
-            .map_err(|err| match err {
-                rusqlite::Error::SqliteFailure(
-                    rusqlite::ffi::Error {
-                        code: ErrorCode::ConstraintViolation,
-                        extended_code: _,
-                    },
-                    _,
-                ) => CreatorManagerError::CreatornameAlreadyExists,
-                _ => CreatorManagerError::DBError,
-            })
-            .inspect_err(|_| {
-                self.conn
-                    .execute("ROLLBACK", ())
-                    .expect("Error in ROLLBACK");
-            })?;
-        self.conn
-            .prepare("UPDATE creator SET display = ?1 WHERE id = ?2")
-            .unwrap()
-            .execute((alias_id, creator_id))
-            .map_err(|_| CreatorManagerError::DBError)?;
-        self.conn
-            .execute("COMMIT", ())
-            .map_err(|_| CreatorManagerError::DBError)?;
-        Ok(creator_id.into())
-    }
+//     fn create(&self, name: &str, domain: &str) -> Result<CreatorId, CreatorManagerError> {
+//         if self.conn
+//             .prepare("SELECT 1 FROM creatoralias ca JOIN creator c ON ca.id = c.display WHERE ca.name = ?1 LIMIT 1")
+//             .unwrap()
+//             .exists((name,))
+//             .map_err(|_| CreatorManagerError::DBError)? {
+//                 return Err(CreatorManagerError::CreatornameAlreadyExists);
+//             }
+//         self.conn
+//             .execute("BEGIN", ())
+//             .map_err(|_| CreatorManagerError::DBError)?;
+//         let creator_id = self
+//             .conn
+//             .prepare("INSERT INTO creator (display) VALUES (NULL)")
+//             .unwrap()
+//             .insert(())
+//             .map_err(|_| CreatorManagerError::DBError)?;
+//         let alias_id = self
+//             .conn
+//             .prepare("INSERT INTO creatoralias (creatorid, name, domain) VALUES (?1, ?2, ?3)")
+//             .unwrap()
+//             .insert((creator_id, name, domain))
+//             .map_err(|err| match err {
+//                 rusqlite::Error::SqliteFailure(
+//                     rusqlite::ffi::Error {
+//                         code: ErrorCode::ConstraintViolation,
+//                         extended_code: _,
+//                     },
+//                     _,
+//                 ) => CreatorManagerError::CreatornameAlreadyExists,
+//                 _ => CreatorManagerError::DBError,
+//             })
+//             .inspect_err(|_| {
+//                 self.conn
+//                     .execute("ROLLBACK", ())
+//                     .expect("Error in ROLLBACK");
+//             })?;
+//         self.conn
+//             .prepare("UPDATE creator SET display = ?1 WHERE id = ?2")
+//             .unwrap()
+//             .execute((alias_id, creator_id))
+//             .map_err(|_| CreatorManagerError::DBError)?;
+//         self.conn
+//             .execute("COMMIT", ())
+//             .map_err(|_| CreatorManagerError::DBError)?;
+//         Ok(creator_id.into())
+//     }
 
-    fn alias(&self, id: CreatorId, name: &str, domain: &str) -> Result<(), CreatorManagerError> {
-        self.conn
-            .prepare("INSERT INTO creatoralias (creatorid, name, domain) VALUES (?1, ?2, ?3)")
-            .unwrap()
-            .insert((id, name, domain))
-            .map_err(|_| CreatorManagerError::DBError)?;
-        Ok(())
-    }
-}
+//     fn alias(&self, id: CreatorId, name: &str, domain: &str) -> Result<(), CreatorManagerError> {
+//         self.conn
+//             .prepare("INSERT INTO creatoralias (creatorid, name, domain) VALUES (?1, ?2, ?3)")
+//             .unwrap()
+//             .insert((id, name, domain))
+//             .map_err(|_| CreatorManagerError::DBError)?;
+//         Ok(())
+//     }
+// }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::tag::manager::tests::{test_creator_manager, test_tag_manager};
+    use crate::database::tag::manager::tests::test_tag_manager;
     use crate::test_file;
 
     #[test]
@@ -1254,12 +1210,6 @@ mod tests {
     fn test_database_as_tagmanager() {
         let db = Database::dummy().unwrap();
         test_tag_manager(&db);
-    }
-
-    #[test]
-    fn test_database_as_creatormanager() {
-        let db = Database::dummy().unwrap();
-        test_creator_manager(&db);
     }
 
     #[test]

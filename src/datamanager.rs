@@ -17,13 +17,6 @@ use crate::{
 /**
  * This small helper function helps the compiler and acts as a type hint.
  */
-fn convert_fme(err: FileManagerError) -> DataError {
-    err.into()
-}
-
-/**
- * This small helper function helps the compiler and acts as a type hint.
- */
 fn convert<T: Into<DataError>>(err: T) -> DataError {
     err.into()
 }
@@ -287,12 +280,7 @@ impl DataManager {
                     .db
                     .upsert_tag(&tag.tagname, tag.payload.discriminant())
                     .map_err(|_| DataError::DBError)?;
-                let payload = self
-                    .db
-                    // PERF: cloning here might be costly. We instead could use a borrowed payload (but need a new upsert for that...)
-                    .upsert_payload(tag.payload.clone())
-                    .map_err(|_| DataError::DBError)?;
-                self.db.add_tag(id, tagid, &payload).map_err(convert)?;
+                self.db.add_tag(id, tagid, &tag.payload).map_err(convert)?;
                 extractions.push(TagExtractionData {
                     rule: index,
                     tag,

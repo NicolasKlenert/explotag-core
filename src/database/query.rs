@@ -1,6 +1,6 @@
 use crate::database::column::ToSqlInsertionParam;
 use crate::database::statement::{delcat, join::JoinExt};
-use crate::database::tag::manager::{CreatorManager, TagManager};
+use crate::database::tag::manager::TagManager;
 use crate::database::tag::none::NoPayload;
 
 use super::statement::SqlStatement;
@@ -125,19 +125,19 @@ impl Query {
         // (go through errors and remove all invalid QueryTagTokens!)
 
         // let mut last_resolve = Vec::new();
-        for token in &mut self.tags {
-            match token {
-                QueryTagToken::StringTag(s) => {
-                    // TODO: STUFF
-                    *token = QueryTagToken::Tag(id);
-                }
-                QueryTagToken::StringPayload(s) => {
-                    // TODO: STUFF
-                    *token = QueryTagToken::Tag(id)
-                }
-                op => { /* noop */ }
-            }
-        }
+        // for token in &mut self.tags {
+        //     match token {
+        //         QueryTagToken::StringTag(s) => {
+        //             // TODO: STUFF
+        //             *token = QueryTagToken::Tag(id);
+        //         }
+        //         QueryTagToken::StringPayload(s) => {
+        //             // TODO: STUFF
+        //             *token = QueryTagToken::Tag(id)
+        //         }
+        //         op => { /* noop */ }
+        //     }
+        // }
         // go through all query tokens and change identifiers with tm
         // BUT: QueryTagToken::Tag has a list of ids not only one id --> string queries can result in multiple
         self
