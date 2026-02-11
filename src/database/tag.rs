@@ -67,6 +67,13 @@ impl NamedTag {
     pub fn new(tagname: String, payload: Payload) -> Self {
         Self { tagname, payload }
     }
+
+    pub fn empty() -> Self {
+        Self {
+            tagname: String::new(),
+            payload: Payload::None(NoPayload::new()),
+        }
+    }
 }
 
 impl Display for NamedTag {

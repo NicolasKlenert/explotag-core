@@ -14,9 +14,9 @@ pub enum DataError {
     #[error("Database error occured")]
     #[subenum(TagManagerError)]
     DBError,
-    #[error("Tagname already exists")]
+    #[error("Tag already exists")]
     #[subenum(TagManagerError)]
-    TagnameAlreadyExists,
+    TagAlreadyExists,
     #[error("Tagname was not fully specified, multiple tags found")]
     #[subenum(TagManagerError)]
     TagnameNotFullySpecified,

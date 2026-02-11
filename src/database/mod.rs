@@ -168,7 +168,7 @@ impl Database {
             });
             // check if tag exists, if not create
             let tagid = self
-                .upsert_tag(tagname, payload.discriminant())
+                .resert_tagname(tagname, payload.discriminant())
                 .map_err(|_| {
                     // TODO: map error for real
                     <Box<dyn Error>>::from("Detected Payload Type does not coincide with Tag Type")
@@ -212,7 +212,7 @@ impl Database {
             let filehash = FileHash::from_raw(filename.as_bytes());
             let fileid = self.get_fileid(filehash).ok_or("Filename does not exist")?;
             // resolve tag
-            let (tagid, kind) = self.resolve_tag(tagname).map_err(convert)?;
+            let (tagid, kind) = self.resolve_tagname(tagname).map_err(convert)?;
             // check if payload types are congruent
             if kind != payload.discriminant() {
                 return Err(Box::new(DataError::IncongruentPayloadKind {
@@ -345,7 +345,7 @@ impl Database {
                         extended_code: _,
                     },
                     _,
-                ) => TagManagerError::TagnameAlreadyExists,
+                ) => TagManagerError::TagAlreadyExists,
                 _ => TagManagerError::DBError,
             })?;
         self.conn
@@ -372,11 +372,12 @@ impl Database {
             })
     }
 
-    pub fn resolve_tag(&self, tag: &str) -> Result<(TagId, PayloadType), TagManagerError> {
+    pub fn resolve_tagname(&self, tag: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         <Self as TagManager>::get(self, tag)
     }
 
-    pub fn upsert_tag(&self, tag: &str, kind: PayloadType) -> Result<TagId, TagManagerError> {
+    // resolve or insert
+    pub fn resert_tagname(&self, tag: &str, kind: PayloadType) -> Result<TagId, TagManagerError> {
         <Self as TagManager>::get_or_create(self, tag, kind)
     }
 
@@ -929,10 +930,6 @@ impl Database {
 }
 
 impl TagManager for Database {
-    fn query(&self, name: &str) -> Result<Vec<(TagId, PayloadType)>, TagManagerError> {
-        todo!()
-    }
-
     fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         self.conn
             .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")

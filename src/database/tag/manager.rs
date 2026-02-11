@@ -12,21 +12,9 @@ use std::{cell::RefCell, collections::HashMap};
  */
 pub trait TagManager {
     /**
-     * Query for some tag(s). Rules (and parsing) are described in TagComponentList (component.rs)
-     */
-    fn query(&self, name: &str) -> Result<Vec<(TagId, PayloadType)>, TagManagerError>;
-    /**
      * Method only accepts a fully specified component list. Use query otherwise. Default implementation uses query.
      */
-    fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
-        let terminated = format!("none:{name}:none");
-        let result = self.query(&terminated)?;
-        match result.len() {
-            0 => Err(TagManagerError::TagnameInvalid),
-            1 => Ok(result.into_iter().next().unwrap()),
-            _ => Err(TagManagerError::TagnameNotFullySpecified),
-        }
-    }
+    fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError>;
     fn get_name(&self, id: TagId) -> Result<String, TagManagerError>;
     fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError>;
     fn delete(&self, id: TagId) -> Result<(), TagManagerError>;
@@ -96,7 +84,7 @@ impl TagStore {
         payload_type: PayloadType,
     ) -> Result<TagId, TagManagerError> {
         if self.names.contains_key(name) {
-            return Err(TagManagerError::TagnameAlreadyExists);
+            return Err(TagManagerError::TagAlreadyExists);
         }
         let id = self.map.len();
         self.map.push((name.to_string(), payload_type));
@@ -127,9 +115,6 @@ impl TagManagerDummy {
 }
 
 impl TagManager for TagManagerDummy {
-    fn query(&self, name: &str) -> Result<Vec<(TagId, PayloadType)>, TagManagerError> {
-        todo!()
-    }
     fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         self.store.borrow().get(name)
     }

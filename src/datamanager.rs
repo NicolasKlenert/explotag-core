@@ -9,8 +9,8 @@ use crate::{
         file::{FileHash, FileId, FileModified},
         tag::NamedTag,
     },
-    datacatpure::{DataCaptureRuleError, DataCaptureRules},
-    error::{DataError, FileManagerError},
+    datacatpure::{DataCaptureRule, DataCaptureRuleError, DataCaptureRules},
+    error::{DataError, TagManagerError},
     filemanager::{FileManager, utils},
 };
 
@@ -56,19 +56,60 @@ pub struct FileData {
     pub path: PathBuf,
     // catgeory of image (extracted from path)
     pub category: FileCategory,
+    // available thumbnails
+    pub thumbnails: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtendedFileData {
+    pub id: FileId,
     // tags of the file
     pub tags: Vec<NamedTag>,
-    // available thumbnails
-    pub thumbnails: Vec<PathBuf>,
 }
 
 #[derive(Debug, Copy, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TagExtractionDataStatus {
+    // This should never happen
+    UnknownError,
+    // Valid extraction, tag exists for file
     Valid,
-    NewlyCreated,
+    // Valid extraction, tag had to be created
+    // NewlyCreated,
+    // Invalid extraction, tag already exists on file (overwrite?)
     Overwrite,
+    // Invalid extraction, tag already exists with different payload type
     InvalidPayloadType,
+    // Payload String could not be converted
+    InvalidPayload,
+    // Database Error
+    DBError,
+    // Invalid Extraction Rule (should not happen)
+    InvalidExtractionRule,
+}
+
+impl From<TagManagerError> for TagExtractionDataStatus {
+    fn from(value: TagManagerError) -> Self {
+        match value {
+            TagManagerError::TagAlreadyExists => TagExtractionDataStatus::Overwrite,
+            TagManagerError::PayloadInvalid => TagExtractionDataStatus::InvalidPayload,
+            TagManagerError::IncongruentPayloadKind { given, expected } => {
+                TagExtractionDataStatus::InvalidPayloadType
+            }
+            _ => TagExtractionDataStatus::UnknownError,
+        }
+    }
+}
+
+impl From<DataCaptureRuleError> for TagExtractionDataStatus {
+    fn from(value: DataCaptureRuleError) -> Self {
+        match value {
+            DataCaptureRuleError::InvalidPayloadType => TagExtractionDataStatus::InvalidPayloadType,
+            DataCaptureRuleError::InvalidPayload => TagExtractionDataStatus::InvalidPayload,
+            _ => TagExtractionDataStatus::InvalidExtractionRule,
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -96,13 +137,12 @@ impl FileData {
             name,
             path,
             category,
-            tags: Vec::new(),
-            thumbnails: Vec::new(),
+            thumbnails: None,
         }
     }
 
-    pub fn thumbnails(&mut self, v: Vec<PathBuf>) {
-        self.thumbnails = v;
+    pub fn thumbnails(&mut self, v: PathBuf) {
+        self.thumbnails = Some(v);
     }
 }
 
@@ -260,27 +300,7 @@ impl DataManager {
     ) -> Result<Vec<TagExtractionData>, DataError> {
         let mut extractions = Vec::new();
         for (index, rule) in rules.iter().enumerate() {
-            if let Some(tag) = rule
-                .extract(path.to_str().ok_or(DataError::FilepathInvalid)?)
-                .map_err(|err| match err {
-                    DataCaptureRuleError::Unknown
-                    | DataCaptureRuleError::SyntaxError
-                    | DataCaptureRuleError::TooSlow
-                    | DataCaptureRuleError::MaxLengthExceeded
-                    | DataCaptureRuleError::MaxInsertionsExceeded
-                    | DataCaptureRuleError::CaptureNotFound
-                    | DataCaptureRuleError::CaptureParseError => DataError::CaptureRuleInvalid,
-                    DataCaptureRuleError::InvalidPayloadType
-                    | DataCaptureRuleError::InvalidPayload => DataError::PayloadInvalid,
-                })?
-            {
-                // TODO: DO NOT upsert (or at least only as an option), but return "error" if already set
-                let status = todo!();
-                let tagid = self
-                    .db
-                    .upsert_tag(&tag.tagname, tag.payload.discriminant())
-                    .map_err(|_| DataError::DBError)?;
-                self.db.add_tag(id, tagid, &tag.payload).map_err(convert)?;
+            if let Some((tag, status)) = self.extract_to_db(id, path, rule) {
                 extractions.push(TagExtractionData {
                     rule: index,
                     tag,
@@ -289,6 +309,37 @@ impl DataManager {
             }
         }
         Ok(extractions)
+    }
+
+    fn extract_to_db(
+        &self,
+        id: FileId,
+        path: &Path,
+        rule: &DataCaptureRule,
+    ) -> Option<(NamedTag, TagExtractionDataStatus)> {
+        let Some(path) = path.to_str() else {
+            return Some((NamedTag::empty(), TagExtractionDataStatus::UnknownError));
+        };
+        let tag = match rule.extract(path) {
+            Ok(Some(tag)) => tag,
+            Ok(None) => return None,
+            Err(err) => return Some((NamedTag::empty(), err.into())),
+        };
+        let tag_id = match self
+            .db
+            .resert_tagname(&tag.tagname, tag.payload.discriminant())
+            .map_err(Into::<TagExtractionDataStatus>::into)
+        {
+            Ok(tag_id) => tag_id,
+            Err(status) => return Some((tag, status)),
+        };
+        let status = self
+            .db
+            .add_tag(id, tag_id, &tag.payload)
+            .map_err(Into::<TagExtractionDataStatus>::into)
+            .err()
+            .unwrap_or(TagExtractionDataStatus::Valid);
+        Some((tag, status))
     }
 }
 
