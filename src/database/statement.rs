@@ -1,4 +1,7 @@
-use rusqlite::{types::ToSqlOutput, Connection, Rows, Statement};
+use rusqlite::{
+    Connection, Rows, Statement, ToSql,
+    types::{ToSqlOutput, Value},
+};
 
 pub mod join;
 pub mod stack;
@@ -32,6 +35,34 @@ impl<'a> BuildSQL<'a> for ToSqlOutput<'a> {
     }
 }
 
+impl<'a, T> BuildSQL<'a> for &'a T
+where
+    T: ToSql,
+{
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+        inserter.push_char('?');
+        inserter.push_param(self.to_sql().expect("Error when building SQL"));
+    }
+}
+
+impl<'a> BuildSQL<'a> for usize {
+    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+        inserter.push_char('?');
+        inserter.push_param(ToSqlOutput::Owned(Value::Integer(self as i64)));
+    }
+}
+
+// use join::JoinExt;
+// impl<'a, A> BuildSQL<'a> for SmallVec<A>
+// where
+//     A: smallvec::Array,
+//     A::Item: BuildSQL<'a>,
+// {
+//     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+//         self.join(", ").build_sql(inserter);
+//     }
+// }
+
 /**
  * Push all string to the first element.
  */
@@ -60,6 +91,7 @@ macro_rules! delcat {
 }
 
 pub(crate) use delcat;
+use smallvec::SmallVec;
 
 /**
  * Object to create a statement with params. Rusqlite allows only to insert parameters after creating the sql string.

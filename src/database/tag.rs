@@ -28,6 +28,7 @@ use super::{
     statement::{BuildSQL, join::JoinExt},
 };
 
+pub mod component;
 pub mod creator;
 pub mod date;
 pub mod daterange;
@@ -289,6 +290,18 @@ impl PayloadType {
         }
     }
 
+    pub fn permissive_comparison(&self) -> bool {
+        match self {
+            PayloadType::None => NoPayload::PERMISSIVE_COMPARISON,
+            PayloadType::Integer => Integer::PERMISSIVE_COMPARISON,
+            PayloadType::Score => Score::PERMISSIVE_COMPARISON,
+            PayloadType::String => StringContainer::PERMISSIVE_COMPARISON,
+            PayloadType::Date => Date::PERMISSIVE_COMPARISON,
+            PayloadType::Creator => CreatorId::PERMISSIVE_COMPARISON,
+            _ => todo!(),
+        }
+    }
+
     pub fn columns(&self) -> PayloadTypeColumns {
         PayloadTypeColumns(*self)
     }
@@ -430,6 +443,10 @@ impl Payload {
 }
 
 impl<'a> BuildSQL<'a> for &'a Payload {
+    // TODO: momentarily ALL columns are checked against the payload! --> only use the same columns the payload is using!
+    // TODO: for that to work, there must be a parsing option from string to a specific payload
+    // TODO: -> take the columnset of a successful parse and use it here!
+    // TODO: maybe none is "well behaved" and we can always compare ALL columns!
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         inserter.push_char('(');
         match self {
@@ -446,24 +463,6 @@ impl<'a> BuildSQL<'a> for &'a Payload {
             _ => todo!(),
         }
         inserter.push_char(')');
-    }
-}
-
-impl ToSql for Payload {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self))
-    }
-}
-
-impl From<Payload> for rusqlite::types::Value {
-    fn from(value: Payload) -> Self {
-        Self::Blob(value.to_blob().to_vec())
-    }
-}
-
-impl<'a> From<&'a Payload> for rusqlite::types::ValueRef<'a> {
-    fn from(value: &'a Payload) -> Self {
-        Self::Blob(value.to_blob())
     }
 }
 

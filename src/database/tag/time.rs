@@ -56,6 +56,7 @@ impl SqlColumn for TimeData {
 
 impl ToSqlInsertionParam for Time {
     const TABLE: &'static str = "timetag";
+    const PERMISSIVE_COMPARISON: bool = true;
     type Datapoint = TimeData;
 
     fn param(&self, datapoint: Self::Datapoint) -> rusqlite::types::ToSqlOutput {

@@ -88,7 +88,25 @@ impl<'a> AsciiSeeker<'a> {
     }
 
     /**
-     * Get a identifier from the chars in the range of the collect() method, without advancing tail.
+     * Returns the span given by collect, without updating the tail.
+     */
+    pub fn span(&self) -> Span {
+        Span::new(self.tail, self.reader.head())
+    }
+
+    /**
+     * Get the string from the chars in the range of the collect() method, without advancing tail.
+     *
+     * Safety: Given span must be valid start and end point for utf8. This is not checked.
+     * AsciiSeeker always returns a valid span for this method.
+     * The method str() should be considered as an alternative.
+     */
+    pub fn str_of(&self, span: Span) -> &'a str {
+        unsafe { self.reader.slice_of_unchecked(span) }
+    }
+
+    /**
+     * Get an identifier from the chars in the range of the collect() method, without advancing tail.
      */
     pub fn ident(&self) -> SmartString<LazyCompact> {
         as_ident(self.reader.slice(self.tail).unwrap())

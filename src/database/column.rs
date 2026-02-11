@@ -1,7 +1,7 @@
 use rusqlite::types::{FromSql, ToSqlOutput, ValueRef};
 
-use super::parser::ParseError;
 use super::SqlColumnInformation;
+use super::parser::ParseError;
 
 mod create;
 mod param;
@@ -71,6 +71,11 @@ where
     Self: Sized,
 {
     const TABLE: &'static str;
+    /**
+     * SQL usually filters out all rows where comparisons are returning NULL.
+     * However with this flag set, we allow NULL values in comparisons!
+     */
+    const PERMISSIVE_COMPARISON: bool = false;
     type Datapoint: SqlColumn;
 
     /**

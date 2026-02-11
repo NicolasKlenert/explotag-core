@@ -57,6 +57,7 @@ impl SqlColumn for DateTimeData {
 
 impl ToSqlInsertionParam for DateTime {
     const TABLE: &'static str = "datetimetag";
+    const PERMISSIVE_COMPARISON: bool = true;
     type Datapoint = DateTimeData;
 
     fn param(&self, datapoint: Self::Datapoint) -> rusqlite::types::ToSqlOutput {

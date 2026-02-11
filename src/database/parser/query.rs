@@ -17,6 +17,8 @@ use super::{
 // PARSING: such each tag type should get functions/operations for each relation, which parses the payload?
 // PARSING: better: each payload (with tag type) should say if the relation and string payload condition is true.
 // PARSING: Such, each tag type should get a parse function with a relation enum and payload string...
+
+// TODO: sort tag is not yet parsed! (we might want to use a NamedTag first in parsing)
 pub struct QueryParser {
     tokens: TokenizedString,
     head: usize,

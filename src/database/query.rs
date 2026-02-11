@@ -1,24 +1,32 @@
 use crate::database::column::ToSqlInsertionParam;
-use crate::database::statement::delcat;
+use crate::database::statement::{delcat, join::JoinExt};
 use crate::database::tag::manager::{CreatorManager, TagManager};
 use crate::database::tag::none::NoPayload;
 
 use super::statement::SqlStatement;
 use super::{
-    BuildSQL, Database,
+    BuildSQL,
     parser::{ParseError, query::QueryParser},
     tag::Payload,
     tag::TagId,
 };
-use condition::StringTagConditionQuery;
-use condition::TagConditionQuery;
 use relation::Relation;
 use rusqlite::ToSql;
-use time::error::Parse;
+use smallvec::SmallVec;
 
 pub mod condition;
 pub mod relation;
 pub mod tag;
+
+/**
+ * Query Pipeline:
+ * 1) Parsing
+ * 2) Getting List of IDs (and Payload Types) from TagName
+ * 3) For each TagId, we try to parse payload given the payload type
+ * 4) If successfull, we use the payload columns in the buildSQL to check for the specified payload in the database
+ * 5) Non successfull payload parsing is ignored (as long as another valid tagid was found). [basically different payload types are just different payloads]
+ * 6) Sort Tag MUST be unique!
+ */
 
 #[derive(Debug, PartialEq, Eq, Default)]
 pub struct Query {
@@ -105,17 +113,34 @@ impl Query {
     }
 
     /**
-     * Convert all String Tags and String Payloads to their native form.
-     *
-     * For this, we need tagmanager, creatormanager and maybe more in the future...
+     * Convert all String Tags to their native form. Sort Tag must be uniquely identified (full path). Also parse the payload type!
      */
-    pub fn resolve<T, C>(mut self, tm: &T, cm: &C) -> Self
+    pub fn resolve<T>(mut self, tm: &T) -> Self
     where
         T: TagManager,
-        C: CreatorManager,
     {
-        // go through all query tokens and change identifiers with tm and string payload with creator type with cm
-        todo!();
+        // Simple Mapping is not possible as we need to interact with StringTag and StringPayload at the same time
+        // Such we need to find "windows" and replace the whole window.
+        // OR BETTER: we remove all QueryTagTokens which are misbehaving in any way
+        // (go through errors and remove all invalid QueryTagTokens!)
+
+        // let mut last_resolve = Vec::new();
+        for token in &mut self.tags {
+            match token {
+                QueryTagToken::StringTag(s) => {
+                    // TODO: STUFF
+                    *token = QueryTagToken::Tag(id);
+                }
+                QueryTagToken::StringPayload(s) => {
+                    // TODO: STUFF
+                    *token = QueryTagToken::Tag(id)
+                }
+                op => { /* noop */ }
+            }
+        }
+        // go through all query tokens and change identifiers with tm
+        // BUT: QueryTagToken::Tag has a list of ids not only one id --> string queries can result in multiple
+        self
     }
 
     /**
@@ -184,7 +209,7 @@ impl Query {
         while let Some(token) = self.tags.pop() {
             match token {
                 QueryTagToken::Tag(condition) => {
-                    stack.push(QueryTagToken::Tag(condition.clone()));
+                    stack.push(QueryTagToken::Tag(condition));
                     Self::move_tag_condition(&mut self.tags, &mut stack);
                 }
                 op @ (QueryTagToken::Not
@@ -278,16 +303,28 @@ impl<'a> BuildSQL<'a> for &'a Query {
                 }
                 QueryTagToken::Tag(id) => {
                     // we need to check if there is relation and payload
+                    // TODO: instead of TagId, we have a LIST of TagIds --> from "t2.tagid = id" to "t2.tagid IN (id1,id2,etc...)"
                     if let Some(QueryTagToken::Relation(relation)) = self.tags.get(index + 1)
                         && let Some(QueryTagToken::Payload(payload)) = self.tags.get(index + 2)
                     {
-                        delcat!(inserter; " EXISTS (SELECT 1 FROM ", payload.tablename(),
-                        " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", id.to_sql().expect("SQL Conversion failed"),
-                        " AND ", payload.columns(), relation, payload, ")");
+                        // TODO: probably payload.columns does not work as we do not have t2. in the beginning?
+                        delcat!(inserter; " EXISTS (SELECT 1 FROM ", payload.discriminant().tablename(),
+                        " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", id, ")");
+                        if payload.discriminant().permissive_comparison() {
+                            delcat!(
+                                " AND (",
+                                payload.columns(),
+                                relation,
+                                payload,
+                                ") IS NOT FALSE)"
+                            );
+                        } else {
+                            delcat!(" AND ", payload.columns(), relation, payload, ")");
+                        }
                         index += 2;
                     } else {
                         delcat!(inserter; " EXISTS (SELECT 1 FROM ", NoPayload::TABLE,
-                        " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", id.to_sql().expect("SQL Conversion failed"), ")");
+                        " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", id, ")");
                     }
                 }
                 QueryTagToken::Relation(_) | QueryTagToken::Payload(_) => {
@@ -313,27 +350,27 @@ impl<'a> BuildSQL<'a> for &'a Query {
     }
 }
 
-impl<'a> BuildSQL<'a> for &'a QueryTagToken {
-    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        match self {
-            QueryTagToken::StringTag(str) | QueryTagToken::StringPayload(str) => {
-                inserter.push_char(' ');
-                inserter.push_str(str);
-            }
-            QueryTagToken::Tag(id) => {
-                inserter.push_str(" ?");
-                inserter.push_param(id.into());
-            }
-            QueryTagToken::Relation(relation) => relation.build_sql(inserter),
-            QueryTagToken::Payload(payload) => payload.build_sql(inserter),
-            QueryTagToken::ImplicitAnd | QueryTagToken::ExplicitAnd => inserter.push_str(" AND"),
-            QueryTagToken::Or => inserter.push_str(" OR"),
-            QueryTagToken::Not => inserter.push_str(" NOT"),
-            QueryTagToken::LeftParenthesis => inserter.push_char('('),
-            QueryTagToken::RightParenthesis => inserter.push_char(')'),
-        }
-    }
-}
+// impl<'a> BuildSQL<'a> for &'a QueryTagToken {
+//     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+//         match self {
+//             QueryTagToken::StringTag(str) | QueryTagToken::StringPayload(str) => {
+//                 inserter.push_char(' ');
+//                 inserter.push_str(str);
+//             }
+//             QueryTagToken::Tag(id) => {
+//                 inserter.push_str(" ?");
+//                 inserter.push_param(id.into());
+//             }
+//             QueryTagToken::Relation(relation) => relation.build_sql(inserter),
+//             QueryTagToken::Payload(payload) => payload.build_sql(inserter),
+//             QueryTagToken::ImplicitAnd | QueryTagToken::ExplicitAnd => inserter.push_str(" AND"),
+//             QueryTagToken::Or => inserter.push_str(" OR"),
+//             QueryTagToken::Not => inserter.push_str(" NOT"),
+//             QueryTagToken::LeftParenthesis => inserter.push_char('('),
+//             QueryTagToken::RightParenthesis => inserter.push_char(')'),
+//         }
+//     }
+// }
 
 mod tests {
 

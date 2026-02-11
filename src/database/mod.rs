@@ -8,6 +8,25 @@ pub mod tag;
 
 // Because creating own database is a lot of work, we use surrealDB for now!
 
+// TODO: instead of creator being a payload, we use "component lists" as tagnames -> author:creator
+// TODO: then searching for a tag x not only check equality but if :x: is contained within a tagname (: is allowed to be the start or end of name)
+// TODO: such NamedPayload and Payload are the same, we do NOT need to further evaluate the payload, payload strings can always be converted without a database (given a datatype)
+// TODO: to facilitate creatorname <-> domain pair list, we make use a "metadata" for each tag
+// TODO: --> each tag can have metadata associated with it. This data is a key:value storage and we might be able to save the formatting of it somehow.
+// TODO: --> for now it is just a bare key-value storage!
+
+// TODO: so remove creator payload
+// TODO: add tag searching by :x: idea
+// TODO: have a rename which replaces " " -> "_" and ":" -> ";" (alternative are ∶ [U+2236 RATIO] or · [U+00B7 MIDDLE DOT])
+
+// SELECT *
+// FROM your_table
+// WHERE
+//     names = :token
+//     OR names LIKE :token || ':%'
+//     OR names LIKE '%:' || :token
+//     OR names LIKE '%:' || :token || ':%';
+
 use core::panic;
 use std::{
     error::Error,
@@ -569,10 +588,7 @@ impl Database {
      * Return all files queried.
      */
     pub fn query(&self, query: &str) -> Result<Vec<FileId>, ParseError> {
-        let query = Query::parse(query)
-            .resolve(self, self)
-            .normalize()
-            .sqlable();
+        let query = Query::parse(query).resolve(self).normalize().sqlable();
         Ok(self.query_raw(&query))
     }
 
@@ -838,11 +854,21 @@ impl Database {
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS tag (
                 id          INTEGER PRIMARY KEY,
-                display     INTEGER UNIQUE,
+                components  INTEGER NOT NULL,
                 type        INTEGER NOT NULL
             )",
             (),
-            //                FOREIGN KEY (id, display) REFERENCES tagalias (tagid, id)
+        )?;
+
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS tagcomponents (
+                tagid      INTEGER NOT NULL,
+                position    INTEGER NOT NULL,
+                name        TEXT,
+                PRIMARY KEY (tagid, position),
+                FOREIGN KEY (tagid) REFERENCES tag (id)
+            )",
+            (),
         )?;
 
         self.conn.execute(
@@ -945,20 +971,26 @@ impl Database {
 }
 
 impl TagManager for Database {
+    fn query(&self, name: &str) -> Result<Vec<(TagId, PayloadType)>, TagManagerError> {
+        todo!()
+    }
+
     fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
-        self.conn
-            .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")
-            .unwrap()
-            .query_row((name,), |row| Ok((row.get("id")?, row.get("type")?)))
-            .map_err(|err|{
-                match err {
-                    rusqlite::Error::QueryReturnedNoRows => TagManagerError::TagnameInvalid,
-                    _ => TagManagerError::DBError,
-                }
-            })
+        todo!()
+        // self.conn
+        //     .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")
+        //     .unwrap()
+        //     .query_row((name,), |row| Ok((row.get("id")?, row.get("type")?)))
+        //     .map_err(|err|{
+        //         match err {
+        //             rusqlite::Error::QueryReturnedNoRows => TagManagerError::TagnameInvalid,
+        //             _ => TagManagerError::DBError,
+        //         }
+        //     })
     }
     fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
-        self.get_name(id)
+        // self.get_name(id)
+        todo!()
     }
     fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError> {
         self.create_tag(name, payload_type)

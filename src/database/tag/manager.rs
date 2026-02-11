@@ -6,8 +6,30 @@ use crate::{
 use super::{PayloadType, TagId};
 use std::{cell::RefCell, collections::HashMap};
 
+/**
+ * TODO: TagManager is not as easy anymore. We have components and a simple get query returns A LIST of tag ids and payloads
+ * (the current get method assumes the FULL path).
+ * So a query contains a TagQuery with a PayloadQuery.
+ * Instead of one TagId for which we try to find a file having the tag and payload, we have an ANY on top of that
+ * (WHERE tagid = id becomes WHERE tagid in (ids))
+ */
 pub trait TagManager {
-    fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError>;
+    /**
+     * Query for some tag(s). Rules (and parsing) are described in TagComponentList (component.rs)
+     */
+    fn query(&self, name: &str) -> Result<Vec<(TagId, PayloadType)>, TagManagerError>;
+    /**
+     * Method only accepts a fully specified component list. Use query otherwise. Default implementation uses query.
+     */
+    fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
+        let terminated = format!("none:{name}:none");
+        let result = self.query(&terminated)?;
+        match result.len() {
+            0 => Err(TagManagerError::TagnameInvalid),
+            1 => Ok(result.into_iter().next().unwrap()),
+            _ => Err(TagManagerError::TagnameNotFullySpecified),
+        }
+    }
     fn get_name(&self, id: TagId) -> Result<String, TagManagerError>;
     fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError>;
     fn delete(&self, id: TagId) -> Result<(), TagManagerError>;
@@ -15,7 +37,7 @@ pub trait TagManager {
     // TODO: remove alias
 
     /**
-     * Returns None if the tag already exists but with a different payload
+     * Returns None if the tag already exists but with a different payload. Given name must be the fully specified path of the tag.
      */
     fn get_or_create(
         &self,
@@ -53,6 +75,7 @@ impl TagStore {
     }
 
     pub fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
+        todo!();
         let id = self
             .names
             .get(name)
@@ -63,6 +86,7 @@ impl TagStore {
     }
 
     pub fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
+        todo!();
         Ok(self
             .map
             .get(id.id as usize)
@@ -76,6 +100,7 @@ impl TagStore {
         name: &str,
         payload_type: PayloadType,
     ) -> Result<TagId, TagManagerError> {
+        todo!();
         if self.names.contains_key(name) {
             return Err(TagManagerError::TagnameAlreadyExists);
         }
@@ -102,6 +127,9 @@ impl TagManagerDummy {
 }
 
 impl TagManager for TagManagerDummy {
+    fn query(&self, name: &str) -> Result<Vec<(TagId, PayloadType)>, TagManagerError> {
+        todo!()
+    }
     fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         self.store.borrow().get(name)
     }

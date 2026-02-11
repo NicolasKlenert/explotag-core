@@ -1,3 +1,5 @@
+use crate::database::parser::Span;
+
 use super::Ascii;
 
 /**
@@ -75,6 +77,25 @@ impl<'a> AsciiReader<'a> {
         if self.starting_byte(tail) {
             // Safety: tail is checked to be valid
             Some(unsafe { self.slice_unchecked(tail) })
+        } else {
+            None
+        }
+    }
+
+    /**
+     * Get the string from the chars in the range of the collect() method, without advancing tail.
+     *
+     * Safety: Given span must be valid start and end point for utf8. This is not checked.
+     * AsciiSeeker always returns a valid span for this method.
+     */
+    pub unsafe fn slice_of_unchecked(&self, span: Span) -> &'a str {
+        // Safety: We only got a valid str and span must create a valid substring.
+        unsafe { std::str::from_utf8_unchecked(&self.bytes[span.start()..span.end()]) }
+    }
+
+    pub fn slice_of(&self, span: Span) -> Option<&'a str> {
+        if self.starting_byte(span.start()) && self.starting_byte(span.end()) {
+            Some(unsafe { self.slice_of_unchecked(span) })
         } else {
             None
         }

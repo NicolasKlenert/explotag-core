@@ -193,6 +193,7 @@ impl SqlColumn for DateData {
 // Each data point needs column-names, a mask for that, tablename, params...
 impl ToSqlInsertionParam for Date {
     const TABLE: &'static str = "datetag";
+    const PERMISSIVE_COMPARISON: bool = true;
     type Datapoint = DateData;
 
     fn param(&self, datapoint: Self::Datapoint) -> ToSqlOutput {
