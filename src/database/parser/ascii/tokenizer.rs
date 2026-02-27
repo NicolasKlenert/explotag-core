@@ -1,5 +1,3 @@
-use crate::database::parser::Span;
-
 use super::Ascii;
 
 // TODO: have until() methods -> until_alpha_numeric() and so on. Always returns a &str. If span is needed, can be calculated by "get_span".
@@ -19,111 +17,211 @@ pub struct AsciiTokenizer<'a> {
 }
 
 impl<'a> AsciiTokenizer<'a> {
+    /**
+     * Text must be smaller than the size of usize. That is, text.len() < usize::MAX. Otherwise iterations will never stop.
+     */
     pub fn new(text: &'a str) -> Self {
         Self {
             bytes: text.as_bytes(),
-            head: 0,
+            head: usize::MAX,
         }
     }
 
-    // slice MUST BE INNER SLICE OF whole, otherwise UB
-    pub unsafe fn get_span_unsafe(whole: &'a str, slice: &'a str) -> (usize, usize) {
-        let start = unsafe { slice.as_ptr().offset_from_unsigned(whole.as_ptr()) };
-        let end = start + slice.len();
-        (start, end)
-    }
-
-    pub fn get_span(whole: &'a str, slice: &'a str) -> Option<(usize, usize)> {
-        let whole_beg = whole.as_ptr() as usize;
-        let whole_end = whole_beg + whole.len();
-        let slice_beg = slice.as_ptr() as usize;
-        let slice_end = slice_beg + slice.len();
-        if whole_beg > slice_beg || slice_end > whole_end {
-            None
-        } else {
-            Some((slice_beg - whole_beg, slice_end - slice_beg))
-        }
-    }
-
-    /**
-     * Returns true if the current byte is a starting utf8 byte.
-     */
-    fn starting_byte(&self, offset: usize) -> bool {
-        self.bytes[offset] & 0b11000000u8 != 0b10000000u8
-    }
-
-    pub fn current_ascii(&self) -> Option<Ascii> {
-        self.ascii(self.head)
-    }
-
-    pub fn ascii(&self, offset: usize) -> Option<Ascii> {
-        if offset < self.bytes.len() {
-            Some(Ascii::from_u8(self.bytes[offset]).unwrap_or(Ascii::Substitute))
-        } else {
-            None
-        }
-    }
-
-    /**
-     * Returns the next char. If the next char is ascii, returns the ascii value. Otherwise it will return the Ascii::Substitute.
-     * The char is always a starting point of utf8. The Ascii::Substitute is used for non-ascii chars.
-     */
-    pub fn next_starting_byte(&mut self) -> Option<Ascii> {
+    pub fn next_ascii(&mut self) -> Option<Ascii> {
         loop {
-            self.head += 1;
-            if self.head >= self.bytes.len() {
-                return None;
-            }
-            if self.starting_byte(self.head) {
-                break;
+            self.head = self.head.wrapping_add(1);
+            let byte = *self.bytes.get(self.head)?;
+            if let Some(value) = Ascii::from_u8(byte) {
+                return Some(value);
             }
         }
-        Some(Ascii::from_u8(self.bytes[self.head]).unwrap_or(Ascii::Substitute))
+    }
+
+    pub fn next_start_byte(&mut self) -> Option<u8> {
+        loop {
+            self.head = self.head.wrapping_add(1);
+            let byte = *self.bytes.get(self.head)?;
+            if Self::start_byte(byte) {
+                return Some(byte);
+            }
+        }
     }
 
     /**
-     * Returns position of the current ascii
+     * Advances to the next char. This function should usally not be needed.
+     *
+     * Performance: As we peek up to the 4 next bytes, this iteration is kinda slow.
      */
+    pub fn next_char(&mut self) -> Option<char> {
+        loop {
+            self.head = self.head.wrapping_add(1);
+            let byte = *self.bytes.get(self.head)?;
+            if Self::start_byte(byte) {
+                // SAFETY: checked if start is a starting byte. End point must be correct.
+                return unsafe {
+                    str::from_utf8_unchecked(&self.bytes[self.head..])
+                        .chars()
+                        .next()
+                };
+            }
+        }
+    }
+
+    /**
+     * Returns the current byte as ascii. If it is not an ascii value, Ascii::Substitute is returned.
+     *
+     * The returned value is the last byte returned by one of the next methods.
+     * So it will be None at the start and at the end of the iterator.
+     */
+    pub fn current_ascii(&self) -> Option<Ascii> {
+        self.bytes
+            .get(self.head)
+            .map(|byte| Ascii::from_u8(*byte).unwrap_or(Ascii::Substitute))
+    }
+
+    /**
+     * Returns the current byte.
+     *
+     * The returned value is the last byte returned by one of the next methods.
+     * So it will be None at the start and at the end of the iterator.
+     */
+    pub fn current_start_byte(&self) -> Option<u8> {
+        self.bytes.get(self.head).copied()
+    }
+
+    /**
+     * Returns the current char.
+     *
+     * The returned value starts at the last byte returned by one of the next methods.
+     * So it will be None at the start and at the end of the iterator.
+     */
+    pub fn current_char(&self) -> Option<char> {
+        // SAFETY: head is always at a starting byte or none
+        self.bytes.get(self.head)?;
+        unsafe {
+            str::from_utf8_unchecked(&self.bytes[self.head..])
+                .chars()
+                .next()
+        }
+    }
+
+    /**
+     * Returns position of the current head
+     */
+    #[deprecated]
     pub fn head(&self) -> usize {
         self.head
     }
 
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
     /**
-     * Safety:
-     * This method should only be called with correct starting bytes tail.
-     * All offset values returned by AsciiTokenizer are valid values for tail.
+     * SAFETY: tail must be a valid start_byte
      */
-    pub unsafe fn slice_unchecked(&self, tail: usize) -> &'a str {
+    unsafe fn slice(&self, tail: usize) -> &'a str {
         // Safety: We only get valid str, self.head is always a valid starting point and tail must be valid by contract.
         unsafe { std::str::from_utf8_unchecked(&self.bytes[tail..self.head]) }
     }
 
-    pub fn slice(&self, tail: usize) -> Option<&'a str> {
-        if self.starting_byte(tail) {
-            // Safety: tail is checked to be valid
-            Some(unsafe { self.slice_unchecked(tail) })
-        } else {
-            None
-        }
+    /**
+     * Move forward until the given ascii is found and return everything prior.
+     */
+    pub fn until_ascii(&mut self, c: Ascii) -> &'a str {
+        let tail = self.head;
+        while self.next_ascii().is_some_and(|ascii| ascii != c) {}
+        // SAFETY: tail was at some point self.head which is a valid starting point
+        unsafe { self.slice(tail) }
+    }
+
+    pub fn until_ascii_alphanumeric(&mut self) -> &'a str {
+        self.until_ascii_fn(|a| a.is_alphanumeric())
+    }
+
+    pub fn until_ascii_numeric(&mut self) -> &'a str {
+        self.until_ascii_fn(|a| a.is_numeric())
+    }
+
+    pub fn until_ascii_whitespace(&mut self) -> &'a str {
+        self.until_ascii_fn(|a| a.is_whitespace())
+    }
+
+    pub fn until_ascii_in<const N: usize>(&mut self, chars: &[Ascii; N]) -> &'a str {
+        let tail = self.head;
+        while self
+            .next_ascii()
+            .is_some_and(|ascii| !chars.contains(&ascii))
+        {}
+        // SAFETY: tail was at some point self.head which is a valid starting point
+        unsafe { self.slice(tail) }
+    }
+
+    pub fn until_ascii_fn<F>(&mut self, func: F) -> &'a str
+    where
+        F: Fn(Ascii) -> bool,
+    {
+        let tail = self.head;
+        while self.next_ascii().is_some_and(|ascii| !func(ascii)) {}
+        // SAFETY: tail was at some point self.head which is a valid starting point
+        unsafe { self.slice(tail) }
+    }
+
+    pub fn until_byte_fn<F>(&mut self, func: F) -> &'a str
+    where
+        F: Fn(u8) -> bool,
+    {
+        let tail = self.head;
+        while self.next_start_byte().is_some_and(|ascii| !func(ascii)) {}
+        // SAFETY: tail was at some point self.head which is a valid starting point
+        unsafe { self.slice(tail) }
     }
 
     /**
-     * Get the string from the chars in the range of the collect() method, without advancing tail.
-     *
-     * Safety: Given span must be valid start and end point for utf8. This is not checked.
-     * AsciiSeeker always returns a valid span for this method.
+     * Move forward until the given char is found and return everything prior.
      */
-    pub unsafe fn slice_of_unchecked(&self, span: Span) -> &'a str {
-        // Safety: We only got a valid str and span must create a valid substring.
-        unsafe { std::str::from_utf8_unchecked(&self.bytes[span.start()..span.end()]) }
+    pub fn until_char(&mut self, c: char) -> &'a str {
+        let tail = self.head;
+        let mut iter = unsafe { str::from_utf8_unchecked(&self.bytes[self.head..]).char_indices() };
+        let mut max = 0;
+        while iter.next().is_some_and(|(index, ch)| {
+            max = index;
+            ch != c
+        }) {}
+        self.head += max;
+        // SAFETY: tail was at some point self.head which is a valid starting point
+        unsafe { self.slice(tail) }
     }
 
-    pub fn slice_of(&self, span: Span) -> Option<&'a str> {
-        if self.starting_byte(span.start()) && self.starting_byte(span.end()) {
-            Some(unsafe { self.slice_of_unchecked(span) })
-        } else {
-            None
-        }
+    pub fn until_whitespace(&mut self) -> &'a str {
+        self.until_char_fn(|c| c.is_whitespace())
+    }
+
+    /**
+     * Move forward until the given char is found and return everything prior.
+     */
+    pub fn until_char_fn<F>(&mut self, func: F) -> &'a str
+    where
+        F: Fn(char) -> bool,
+    {
+        let tail = self.head;
+        let mut iter = unsafe { str::from_utf8_unchecked(&self.bytes[self.head..]).char_indices() };
+        let mut max = 0;
+        while iter.next().is_some_and(|(index, ch)| {
+            max = index;
+            !func(ch)
+        }) {}
+        self.head += max;
+        // SAFETY: tail was at some point self.head which is a valid starting point
+        unsafe { self.slice(tail) }
+    }
+
+    fn start_byte(byte: u8) -> bool {
+        byte & 0b11000000u8 != 0b10000000u8
     }
 
     pub fn eof(&self) -> bool {
@@ -132,18 +230,6 @@ impl<'a> AsciiTokenizer<'a> {
 
     pub fn sof(&self) -> bool {
         self.head == 0
-    }
-
-    /**
-     * Set head to next ascii value from wanted head.
-     */
-    fn clamp_to_starting_byte(&mut self, head: usize) {
-        let mut offset = head as i64;
-        let dir = if self.head <= head { 1 } else { -1 };
-        while !self.starting_byte(offset as usize) && offset > 0 {
-            offset += dir;
-        }
-        self.head = offset as usize;
     }
 
     fn clamp_to_next_ascii(&mut self, head: u64) {
@@ -157,15 +243,14 @@ impl<'a> AsciiTokenizer<'a> {
         }
     }
 
-    fn clamp_to_prev_ascii(&mut self, head: u64) {
+    fn clamp_to_next_starting_byte(&mut self, head: u64) {
         self.head = head as usize;
-        while self.head > 0
-            && self
-                .bytes
-                .get(self.head)
-                .is_some_and(|byte| Ascii::from_u8(*byte).is_none())
+        while self
+            .bytes
+            .get(self.head)
+            .is_some_and(|byte| Self::start_byte(*byte))
         {
-            self.head -= 1;
+            self.head += 1;
         }
     }
 
@@ -186,28 +271,14 @@ impl<'a> AsciiTokenizer<'a> {
     // }
 }
 
-impl<'a> Iterator for AsciiTokenizer<'a> {
-    type Item = Ascii;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            let byte = *self.bytes.get(self.head)?;
-            self.head += 1;
-            if let Some(value) = Ascii::from_u8(byte) {
-                return Some(value);
-            }
-        }
-    }
-}
-
 impl<'a> std::io::Seek for AsciiTokenizer<'a> {
     /**
-     * Seeking is done in bytes and clamped to the next ascii value (in the direction of the seeking). Panic might occur when seeking backwards.
+     * Seeking is done in bytes and clamped to the start byte. Panic might occur when seeking backwards.
      */
     fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
         let (base_pos, offset) = match pos {
             std::io::SeekFrom::Start(n) => {
-                self.clamp_to_next_ascii(n);
+                self.clamp_to_next_starting_byte(n);
                 return Ok(self.head as u64);
             }
             std::io::SeekFrom::End(n) => (self.bytes.len() as u64, n),
@@ -215,12 +286,114 @@ impl<'a> std::io::Seek for AsciiTokenizer<'a> {
         };
         match base_pos.checked_add_signed(offset) {
             Some(n) => {
-                if offset >= 0 {
-                    self.clamp_to_next_ascii(n);
-                } else {
-                    self.clamp_to_prev_ascii(n);
-                }
+                self.clamp_to_next_starting_byte(n);
                 Ok(self.head as u64)
+            }
+            None => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid seek to a negative or overflowing position",
+            )),
+        }
+    }
+}
+
+pub struct AsciiIterator<'a> {
+    inner: AsciiTokenizer<'a>,
+}
+
+impl<'a> AsciiIterator<'a> {
+    /**
+     * Text must be smaller than the size of usize. That is, text.len() < usize::MAX. Otherwise iterations will never stop.
+     */
+    pub fn new(text: &'a str) -> Self {
+        let mut tok = AsciiTokenizer::new(text);
+        tok.clamp_to_next_ascii(0);
+        Self { inner: tok }
+    }
+
+    pub fn current(&self) -> Option<Ascii> {
+        self.inner.current_ascii()
+    }
+}
+
+impl<'a> Iterator for AsciiIterator<'a> {
+    type Item = Ascii;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner.next_ascii()
+    }
+}
+
+impl<'a> std::io::Seek for AsciiIterator<'a> {
+    /**
+     * Seeking is done in bytes and clamped to the start byte. Panic might occur when seeking backwards.
+     */
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        let (base_pos, offset) = match pos {
+            std::io::SeekFrom::Start(n) => {
+                self.inner.clamp_to_next_ascii(n);
+                return Ok(self.inner.head as u64);
+            }
+            std::io::SeekFrom::End(n) => (self.inner.len() as u64, n),
+            std::io::SeekFrom::Current(n) => (self.inner.head as u64, n),
+        };
+        match base_pos.checked_add_signed(offset) {
+            Some(n) => {
+                self.inner.clamp_to_next_ascii(n);
+                Ok(self.inner.head as u64)
+            }
+            None => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid seek to a negative or overflowing position",
+            )),
+        }
+    }
+}
+
+pub struct StartByteIterator<'a> {
+    inner: AsciiTokenizer<'a>,
+}
+
+impl<'a> StartByteIterator<'a> {
+    /**
+     * Text must be smaller than the size of usize. That is, text.len() < usize::MAX. Otherwise iterations will never stop.
+     */
+    pub fn new(text: &'a str) -> Self {
+        Self {
+            inner: AsciiTokenizer::new(text),
+        }
+    }
+
+    pub fn current(&self) -> Option<Ascii> {
+        self.inner.current_ascii()
+    }
+}
+
+impl<'a> Iterator for StartByteIterator<'a> {
+    type Item = Ascii;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner.next_ascii()
+    }
+}
+
+impl<'a> std::io::Seek for StartByteIterator<'a> {
+    /**
+     * Seeking is done in bytes and clamped to the start byte. Panic might occur when seeking backwards.
+     */
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        let (base_pos, offset) = match pos {
+            std::io::SeekFrom::Start(n) => {
+                self.inner.clamp_to_next_starting_byte(n);
+                return Ok(self.inner.head as u64);
+            }
+            std::io::SeekFrom::End(n) => (self.inner.len() as u64, n),
+            std::io::SeekFrom::Current(n) => (self.inner.head as u64, n),
+        };
+        match base_pos.checked_add_signed(offset) {
+            Some(n) => {
+                self.inner.clamp_to_next_starting_byte(n);
+                Ok(self.inner.head as u64)
             }
             None => Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -232,18 +405,20 @@ impl<'a> std::io::Seek for AsciiTokenizer<'a> {
 
 #[cfg(test)]
 mod tests {
-    use crate::database::parser::ascii::{Ascii, tokenizer::AsciiTokenizer};
+    use std::io::Seek;
+
+    use crate::database::parser::ascii::{Ascii, tokenizer::AsciiIterator};
 
     #[test]
     fn test_iteration() {
         // empty string
         let text = "";
-        assert_eq!(AsciiTokenizer::new(text).collect::<Vec<_>>(), vec![]);
+        assert_eq!(AsciiIterator::new(text).collect::<Vec<_>>(), vec![]);
 
         // ascii only
         let text = "Hello, World!";
         assert_eq!(
-            AsciiTokenizer::new(text).collect::<Vec<_>>(),
+            AsciiIterator::new(text).collect::<Vec<_>>(),
             text.chars()
                 .map(|c| Ascii::from_char(c).unwrap())
                 .collect::<Vec<_>>()
@@ -251,12 +426,12 @@ mod tests {
 
         // non-ascii only
         let text = "éöß你好🚀";
-        assert_eq!(AsciiTokenizer::new(text).collect::<Vec<_>>(), vec![]);
+        assert_eq!(AsciiIterator::new(text).collect::<Vec<_>>(), vec![]);
 
         // mixed
         let text = "Héllö Wørld 🚀!";
         assert_eq!(
-            AsciiTokenizer::new(text).collect::<Vec<_>>(),
+            AsciiIterator::new(text).collect::<Vec<_>>(),
             "Hll Wrld !"
                 .chars()
                 .map(|c| Ascii::from_char(c).unwrap())
@@ -266,7 +441,7 @@ mod tests {
         // leading and trailing unicode
         let text = "🚀🚀Hello🚀🚀";
         assert_eq!(
-            AsciiTokenizer::new(text).collect::<Vec<_>>(),
+            AsciiIterator::new(text).collect::<Vec<_>>(),
             "Hello"
                 .chars()
                 .map(|c| Ascii::from_char(c).unwrap())
@@ -276,7 +451,7 @@ mod tests {
         // consecutive multibyte sequences
         let text = "A你好🚀éB";
         assert_eq!(
-            AsciiTokenizer::new(text).collect::<Vec<_>>(),
+            AsciiIterator::new(text).collect::<Vec<_>>(),
             "AB".chars()
                 .map(|c| Ascii::from_char(c).unwrap())
                 .collect::<Vec<_>>()
@@ -285,7 +460,7 @@ mod tests {
         // combining marks
         let text = "e\u{301}x";
         assert_eq!(
-            AsciiTokenizer::new(text).collect::<Vec<_>>(),
+            AsciiIterator::new(text).collect::<Vec<_>>(),
             "ex".chars()
                 .map(|c| Ascii::from_char(c).unwrap())
                 .collect::<Vec<_>>()
@@ -294,7 +469,7 @@ mod tests {
         // null byte
         let text = "A\0B";
         assert_eq!(
-            AsciiTokenizer::new(text).collect::<Vec<_>>(),
+            AsciiIterator::new(text).collect::<Vec<_>>(),
             "A\0B"
                 .chars()
                 .map(|c| Ascii::from_char(c).unwrap())
@@ -305,7 +480,7 @@ mod tests {
     #[test]
     fn test_iterator_exhaustion() {
         let text = "A🚀B";
-        let mut it = AsciiTokenizer::new(text);
+        let mut it = AsciiIterator::new(text);
         assert_eq!(it.next(), Some(Ascii::from_char('A').unwrap()));
         assert_eq!(it.next(), Some(Ascii::from_char('B').unwrap()));
         assert_eq!(it.next(), None);
@@ -317,11 +492,76 @@ mod tests {
         //text should be fuzzed
         let text = "Héllö 🚀 ASCII テスト 123";
         assert_eq!(
-            AsciiTokenizer::new(text).collect::<Vec<_>>(),
+            AsciiIterator::new(text).collect::<Vec<_>>(),
             text.chars()
                 .filter(|c| c.is_ascii())
                 .map(|c| Ascii::from_char(c).unwrap())
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn test_seek_from_start() {
+        let text = "éA🚀BöC中D";
+        let mut tok = AsciiIterator::new(text);
+
+        for start in 0..=text.len() {
+            let offset = tok
+                .seek(std::io::SeekFrom::Start(start as u64))
+                .expect("no error should occur");
+
+            // if there was some ascii point found
+            if let Some(byte) = text.as_bytes().get(offset as usize) {
+                // must be valid ascii offset
+                let ascii = Ascii::from_u8(*byte).expect("no valid ascii offset");
+
+                // current ascii should be at that offset
+                assert_eq!(tok.current(), Some(ascii));
+            } else {
+                // offset should be len of bytes
+                assert_eq!(offset as usize, text.len());
+
+                // current ascii is none
+                assert!(tok.current().is_none());
+            }
+            // ensure no ascii was between start and offset
+            for index in start..offset as usize {
+                assert!(Ascii::from_u8(*text.as_bytes().get(index).unwrap()).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn test_seek_backwards() {
+        let text = "éA🚀BöC中D";
+        let mut tok = AsciiIterator::new(text);
+        let mut offset = tok
+            .seek(std::io::SeekFrom::End(0))
+            .expect("no error should occur");
+
+        for start in (0..=text.len()).rev() {
+            offset = tok
+                .seek(std::io::SeekFrom::Current(start as i64 - offset as i64))
+                .expect("no error should occur");
+
+            // if there was some ascii point found
+            if let Some(byte) = text.as_bytes().get(offset as usize) {
+                // must be valid ascii offset
+                let ascii = Ascii::from_u8(*byte).expect("no valid ascii offset");
+
+                // current ascii should be at that offset
+                assert_eq!(tok.current(), Some(ascii));
+            } else {
+                // offset should be len of bytes
+                assert_eq!(offset as usize, text.len());
+
+                // current ascii is none
+                assert!(tok.current().is_none());
+            }
+            // ensure no ascii was between start and offset
+            for index in start..offset as usize {
+                assert!(Ascii::from_u8(*text.as_bytes().get(index).unwrap()).is_none());
+            }
+        }
     }
 }

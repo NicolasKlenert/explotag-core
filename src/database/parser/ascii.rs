@@ -4,7 +4,7 @@ pub mod tokenizer;
 
 #[allow(dead_code)]
 #[repr(u8)]
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Ascii {
     Null = 0,                       // U+0000
     StartOfHeading = 1,             // U+0001
@@ -185,6 +185,13 @@ impl Ascii {
                 | Ascii::CarriageReturn
                 | Ascii::Space
         )
+    }
+
+    pub fn is_alphanumeric(&self) -> bool {
+        *self >= Ascii::Digit0 && *self <= Ascii::Digit9
+            || *self >= Ascii::CapitalA && *self <= Ascii::CapitalZ
+            || *self >= Ascii::SmallA && *self <= Ascii::SmallZ
+        //matches!(*self, '0'..='9') | matches!(*self, 'A'..='Z') | matches!(*self, 'a'..='z')
     }
 
     pub fn is_digit(&self) -> bool {
