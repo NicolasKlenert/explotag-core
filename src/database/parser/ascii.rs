@@ -1,5 +1,6 @@
 pub mod reader;
 pub mod seeker;
+pub mod tokenizer;
 
 #[allow(dead_code)]
 #[repr(u8)]
@@ -146,6 +147,13 @@ impl Ascii {
         } else {
             None
         }
+    }
+
+    /// Creates an ascii character from the char `c`,
+    /// or returns `None` if it's too large.
+    #[inline]
+    pub const fn from_char(c: char) -> Option<Self> {
+        Self::from_u8(c as u8)
     }
 
     /// Returns the byte of an Ascii value
