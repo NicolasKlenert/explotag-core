@@ -2,6 +2,17 @@ use crate::database::parser::Span;
 
 use super::Ascii;
 
+// TODO: Simple parser which starts/stops at valid utf8 starting bytes. Invalid utf8 bytes at the start and end of the string are ignored.
+// TODO: is used to return valid spans of utf8 where only ascii relevant data must be checked.
+// TODO: To this end, we should have collect_until and discard_until
+// TODO: OR: we just always return the slice, but only use it sometimes...
+// AsciiSeeker is then not used anymore....
+// TODO: how can we guarantee that each slice coincide with the correct string?
+// TODO: ---> we should use a "SpanPool". Each Pool contains one string and the corresponding spans.
+// TODO: spans are then only returned as a reference (to read from), ownership has the pool.
+// TODO: the pool can be the reader --> but then we need to tell the pool to delete spans if we do not need them anymore...
+// TODO: OR: we return both the slice and the span. When the span should be used, we have to check again (or use unsafe)
+
 /**
  * Reader which only start/stops at valid utf8 starting bytes or the start and end of the string.
  * It also returns always a valid ascii and each invalid underlying utf8 byte is shown as the ascii substitute.
@@ -17,6 +28,25 @@ impl<'a> AsciiReader<'a> {
         Self {
             bytes: text.as_bytes(),
             head: 0,
+        }
+    }
+
+    // slice MUST BE INNER SLICE OF whole, otherwise UB
+    pub unsafe fn get_span_unsafe(whole: &'a str, slice: &'a str) -> (usize, usize) {
+        let start = unsafe { slice.as_ptr().offset_from_unsigned(whole.as_ptr()) };
+        let end = start + slice.len();
+        (start, end)
+    }
+
+    pub fn get_span(whole: &'a str, slice: &'a str) -> Option<(usize, usize)> {
+        let whole_beg = whole.as_ptr() as usize;
+        let whole_end = whole_beg + whole.len();
+        let slice_beg = slice.as_ptr() as usize;
+        let slice_end = slice_beg + slice.len();
+        if whole_beg > slice_beg || slice_end > whole_end {
+            None
+        } else {
+            Some((slice_beg - whole_beg, slice_end - slice_beg))
         }
     }
 
@@ -41,7 +71,7 @@ impl<'a> AsciiReader<'a> {
 
     /**
      * Returns the next char. If the next char is ascii, returns the ascii value. Otherwise it will return the Ascii::Substitute.
-     * The char is always a starting point of utf8. The Ascii::Substitute is only used for non-ascii chars.
+     * The char is always a starting point of utf8. The Ascii::Substitute is used for non-ascii chars.
      */
     pub fn next_ascii(&mut self) -> Option<Ascii> {
         loop {

@@ -2,11 +2,14 @@ use std::fmt::Display;
 
 use smartstring::alias::String;
 
+use crate::database::parser::ascii::tokenizer::AsciiTokenizer;
+
 use super::{
     Span,
     ascii::{Ascii, seeker::AsciiSeeker},
 };
 
+#[deprecated]
 pub fn as_ident(source: &str) -> String {
     let mut ident = String::new();
     let mut seeker = AsciiSeeker::new(source);
@@ -83,7 +86,7 @@ impl TokenizedString {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Token {
-    Ident(String), // still contains the escapding characters, must still be removed (\ and ")
+    Ident(String), // still contains the escaped characters, must still be removed (\ and ")
     Numerical(String),
     Colon,
     BracketOpen,
@@ -142,10 +145,11 @@ impl Lexer {
         let mut tokens = Vec::new();
         let mut ranges = Vec::new();
 
-        let mut seeker = AsciiSeeker::new(&text);
+        let mut seeker = AsciiTokenizer::new(&text);
         while let Some(token) = Self::next_token(&mut seeker) {
             tokens.push(token);
-            ranges.push(seeker.collect());
+            // TODO: should we have the ranges in the token? Or in the function itself...? --> we should definitly create tests for it!
+            // ranges.push(seeker.collect());
         }
 
         TokenizedString {
@@ -158,10 +162,9 @@ impl Lexer {
     pub fn parse_str(text: &str) -> Vec<Token> {
         let mut tokens = Vec::new();
 
-        let mut seeker = AsciiSeeker::new(text);
+        let mut seeker = AsciiTokenizer::new(text);
         while let Some(token) = Self::next_token(&mut seeker) {
             tokens.push(token);
-            seeker.collect();
         }
 
         tokens
@@ -175,13 +178,11 @@ impl Lexer {
      *  Chars in the first match statement are not allowed for identifiers as the first char in the word!
      *  The method Lexer::ident_chars shows which chars are allowed in the middle of the identifier!
      */
-    fn next_token(seeker: &mut AsciiSeeker) -> Option<Token> {
+    fn next_token(seeker: &mut AsciiTokenizer) -> Option<Token> {
         // trim whitespace
-        while seeker.current()?.is_whitespace() {
-            seeker.discard();
-        }
+        seeker.while_whitespace();
 
-        Some(match seeker.current()? {
+        Some(match seeker.peek_ascii()? {
             Ascii::Digit0
             | Ascii::Digit1
             | Ascii::Digit2
@@ -191,19 +192,22 @@ impl Lexer {
             | Ascii::Digit6
             | Ascii::Digit7
             | Ascii::Digit8
-            | Ascii::Digit9 => Self::read_numeral(seeker),
+            | Ascii::Digit9 => Token::Numerical(seeker.while_ascii_numeric().into()),
             Ascii::Colon => Self::advance(seeker, Token::Colon),
             Ascii::LeftParenthesis => Self::advance(seeker, Token::BracketOpen),
             Ascii::RightParenthesis => Self::advance(seeker, Token::BracketClose),
             Ascii::HyphenMinus => {
-                if seeker.next().is_some_and(|c| c.is_digit()) {
-                    Self::read_numeral(seeker)
+                if seeker
+                    .next_start_byte_is_ascii()
+                    .is_some_and(|c| c.is_digit())
+                {
+                    Token::Numerical(seeker.while_ascii_numeric().into())
                 } else {
                     Token::ExistNot
                 }
             }
             Ascii::ExclamationMark => {
-                if Some(Ascii::EqualsSign) == seeker.next() {
+                if Some(Ascii::EqualsSign) == seeker.next_start_byte_is_ascii() {
                     Self::advance(seeker, Token::NotEqual)
                 } else {
                     Token::Not
@@ -213,7 +217,7 @@ impl Lexer {
             Ascii::VerticalLine => Self::advance(seeker, Token::Or),
             Ascii::EqualsSign => Self::advance(seeker, Token::Equal),
             Ascii::LessThanSign => {
-                let next = seeker.next();
+                let next = seeker.next_start_byte_is_ascii();
                 if Some(Ascii::EqualsSign) == next {
                     Self::advance(seeker, Token::LessOrEqual)
                 } else if Some(Ascii::GreaterThanSign) == next {
@@ -223,25 +227,50 @@ impl Lexer {
                 }
             }
             Ascii::GreaterThanSign => {
-                if Some(Ascii::EqualsSign) == seeker.next() {
+                if Some(Ascii::EqualsSign) == seeker.next_start_byte_is_ascii() {
                     Self::advance(seeker, Token::GreaterOrEqual)
                 } else {
                     Token::Greater
                 }
             }
-            _ => Self::read_ident(seeker),
+            Ascii::QuotationMark => Self::read_quoted(seeker),
+            _ => Self::read_literal(seeker),
         })
     }
 
     /**
      * Helper function to advance the seeker. This allows one expression, reducing clutter.
      */
-    fn advance(seeker: &mut AsciiSeeker, token: Token) -> Token {
-        seeker.next();
+    fn advance(seeker: &mut AsciiTokenizer, token: Token) -> Token {
+        seeker.next_start_byte();
         token
     }
 
-    fn read_ident(seeker: &mut AsciiSeeker) -> Token {
+    fn read_quoted(seeker: &mut AsciiTokenizer) -> Token {
+        // remove quoation mark
+        seeker.next_start_byte();
+        // find next quotation mark
+        let quoted = seeker.until_ascii(Ascii::QuotationMark);
+        // TODO: transfer quoted to the string we want
+        Token::Ident(quoted.into())
+
+        // let mut inquote = false;
+        // while let Some(c) = seeker.current_ascii() {
+        //     if c == Ascii::QuotationMark {
+        //         inquote = !inquote;
+        //     } else if c == Ascii::ReverseSolidus {
+        //         seeker.next_ascii();
+        //     } else if !inquote && BREAKPOINTS.contains(&c) {
+        //         break;
+        //     }
+        //     seeker.next_ascii();
+        // }
+    }
+
+    // TODO: Quotation Marks MUST be at the start and end, not inbetween (maybe we allow for components (e.g. word:"quoted"))
+    // IF quoations marks are done, we must act on the escaped string
+    // Otherwise take is "literal" -> ends with whitespace
+    fn read_literal(seeker: &mut AsciiTokenizer) -> Token {
         const BREAKPOINTS: [Ascii; 7] = [
             Ascii::ExclamationMark,
             Ascii::Ampersand,
@@ -252,25 +281,15 @@ impl Lexer {
             Ascii::Space,
         ];
 
-        let mut inquote = false;
-        while let Some(c) = seeker.current() {
-            if c == Ascii::QuotationMark {
-                inquote = !inquote;
-            } else if c == Ascii::ReverseSolidus {
-                seeker.next();
-            } else if !inquote && BREAKPOINTS.contains(&c) {
-                break;
-            }
-            seeker.next();
-        }
-        // we now have the identifier in the buffer, check if it is a keyword
-        Lexer::keyword(seeker.ident())
+        // TODO: do not only check for BREAKPOINTS but also whitespace (char) in general?
+        let literal = seeker.until_ascii_in(&BREAKPOINTS);
+        Lexer::keyword(literal)
     }
 
     /**
      * Check if the string is a reserved keyword.
      */
-    fn keyword(ident: String) -> Token {
+    fn keyword(ident: &str) -> Token {
         // hand written switch statement (trie) is best, but for now just check all keywords one after another
         if ident.eq_ignore_ascii_case("AND") {
             Token::And
@@ -283,16 +302,9 @@ impl Lexer {
         } else if ident.eq_ignore_ascii_case("SORT") {
             Token::Sort
         } else {
-            Token::Ident(ident)
+            Token::Ident(ident.into())
         }
         // we could add LESS, GREATER and so on... but would need to check the next ident also (probably...)
-    }
-
-    fn read_numeral(seeker: &mut AsciiSeeker) -> Token {
-        while seeker.current().is_some_and(|ascii| ascii.is_numeric()) {
-            seeker.next();
-        }
-        Token::Numerical(seeker.str().into())
     }
 }
 
@@ -302,7 +314,7 @@ mod tests {
 
     #[test]
     fn lexer_string_tags() {
-        let input = "author:name key:va\\&lue complex:\"This is a test\"";
+        let input = r#"author:name "key:va&lue" "complex:This is a test""#;
         let result = Lexer::parse(input.into());
         let tokens = vec![
             Token::Ident("author:name".into()),
