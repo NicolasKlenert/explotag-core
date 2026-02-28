@@ -147,8 +147,9 @@ impl Lexer {
 
         let mut seeker = AsciiTokenizer::new(&text);
         while let Some(token) = Self::next_token(&mut seeker) {
+            dbg!(&token);
             tokens.push(token);
-            // TODO: should we have the ranges in the token? Or in the function itself...? --> we should definitly create tests for it!
+            // TODO: should we have the ranges in the token? Or where? there should be a mapping token <-> span.
             // ranges.push(seeker.collect());
         }
 
@@ -180,77 +181,86 @@ impl Lexer {
      */
     fn next_token(seeker: &mut AsciiTokenizer) -> Option<Token> {
         // trim whitespace
-        seeker.while_whitespace();
+        dbg!(seeker.while_ascii_fn(|a| a.is_whitespace()));
 
-        Some(match seeker.peek_ascii()? {
-            Ascii::Digit0
-            | Ascii::Digit1
-            | Ascii::Digit2
-            | Ascii::Digit3
-            | Ascii::Digit4
-            | Ascii::Digit5
-            | Ascii::Digit6
-            | Ascii::Digit7
-            | Ascii::Digit8
-            | Ascii::Digit9 => Token::Numerical(seeker.while_ascii_numeric().into()),
-            Ascii::Colon => Self::advance(seeker, Token::Colon),
-            Ascii::LeftParenthesis => Self::advance(seeker, Token::BracketOpen),
-            Ascii::RightParenthesis => Self::advance(seeker, Token::BracketClose),
-            Ascii::HyphenMinus => {
-                if seeker
-                    .next_start_byte_is_ascii()
-                    .is_some_and(|c| c.is_digit())
-                {
-                    Token::Numerical(seeker.while_ascii_numeric().into())
-                } else {
-                    Token::ExistNot
+        Some(
+            match Ascii::from_u8(seeker.peek_start_byte()?).unwrap_or(Ascii::Substitute) {
+                Ascii::Digit0
+                | Ascii::Digit1
+                | Ascii::Digit2
+                | Ascii::Digit3
+                | Ascii::Digit4
+                | Ascii::Digit5
+                | Ascii::Digit6
+                | Ascii::Digit7
+                | Ascii::Digit8
+                | Ascii::Digit9 => Token::Numerical(seeker.while_ascii_numeric().into()),
+                Ascii::Colon => Self::advance(seeker, Token::Colon),
+                Ascii::LeftParenthesis => Self::advance(seeker, Token::BracketOpen),
+                Ascii::RightParenthesis => Self::advance(seeker, Token::BracketClose),
+                Ascii::HyphenMinus => {
+                    seeker.next_ascii();
+                    if seeker
+                        .peek_start_byte()
+                        .and_then(Ascii::from_u8)
+                        .is_some_and(|c| c.is_digit())
+                    {
+                        Token::Numerical(seeker.while_ascii_numeric().into())
+                    } else {
+                        Token::ExistNot
+                    }
                 }
-            }
-            Ascii::ExclamationMark => {
-                if Some(Ascii::EqualsSign) == seeker.next_start_byte_is_ascii() {
-                    Self::advance(seeker, Token::NotEqual)
-                } else {
-                    Token::Not
+                Ascii::ExclamationMark => {
+                    seeker.next_ascii();
+                    if Some(Ascii::EqualsSign) == seeker.peek_start_byte().and_then(Ascii::from_u8)
+                    {
+                        Self::advance(seeker, Token::NotEqual)
+                    } else {
+                        Token::Not
+                    }
                 }
-            }
-            Ascii::Ampersand => Self::advance(seeker, Token::And),
-            Ascii::VerticalLine => Self::advance(seeker, Token::Or),
-            Ascii::EqualsSign => Self::advance(seeker, Token::Equal),
-            Ascii::LessThanSign => {
-                let next = seeker.next_start_byte_is_ascii();
-                if Some(Ascii::EqualsSign) == next {
-                    Self::advance(seeker, Token::LessOrEqual)
-                } else if Some(Ascii::GreaterThanSign) == next {
-                    Self::advance(seeker, Token::NotEqual)
-                } else {
-                    Token::Less
+                Ascii::Ampersand => Self::advance(seeker, Token::And),
+                Ascii::VerticalLine => Self::advance(seeker, Token::Or),
+                Ascii::EqualsSign => Self::advance(seeker, Token::Equal),
+                Ascii::LessThanSign => {
+                    seeker.next_ascii();
+                    let next = seeker.peek_start_byte().and_then(Ascii::from_u8);
+                    if Some(Ascii::EqualsSign) == next {
+                        Self::advance(seeker, Token::LessOrEqual)
+                    } else if Some(Ascii::GreaterThanSign) == next {
+                        Self::advance(seeker, Token::NotEqual)
+                    } else {
+                        Token::Less
+                    }
                 }
-            }
-            Ascii::GreaterThanSign => {
-                if Some(Ascii::EqualsSign) == seeker.next_start_byte_is_ascii() {
-                    Self::advance(seeker, Token::GreaterOrEqual)
-                } else {
-                    Token::Greater
+                Ascii::GreaterThanSign => {
+                    if Some(Ascii::EqualsSign) == seeker.peek_start_byte().and_then(Ascii::from_u8)
+                    {
+                        Self::advance(seeker, Token::GreaterOrEqual)
+                    } else {
+                        Token::Greater
+                    }
                 }
-            }
-            Ascii::QuotationMark => Self::read_quoted(seeker),
-            _ => Self::read_literal(seeker),
-        })
+                Ascii::QuotationMark => Self::read_quoted(seeker),
+                _ => Self::read_literal(seeker),
+            },
+        )
     }
 
     /**
      * Helper function to advance the seeker. This allows one expression, reducing clutter.
      */
     fn advance(seeker: &mut AsciiTokenizer, token: Token) -> Token {
-        seeker.next_start_byte();
+        seeker.next_ascii();
         token
     }
 
     fn read_quoted(seeker: &mut AsciiTokenizer) -> Token {
         // remove quoation mark
-        seeker.next_start_byte();
+        seeker.next_ascii();
         // find next quotation mark
         let quoted = seeker.until_ascii(Ascii::QuotationMark);
+        seeker.next_ascii();
         // TODO: transfer quoted to the string we want
         Token::Ident(quoted.into())
 
