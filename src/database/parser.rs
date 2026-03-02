@@ -68,6 +68,13 @@ impl Span {
         Self { start, end }
     }
 
+    pub fn with_len(start: usize, len: usize) -> Self {
+        Self {
+            start,
+            end: start + len,
+        }
+    }
+
     pub fn extend(self, other: Self) -> Self {
         Span {
             start: self.start.min(other.start),

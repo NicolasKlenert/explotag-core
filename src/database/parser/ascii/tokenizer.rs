@@ -108,6 +108,20 @@ impl<'a> AsciiTokenizer<'a> {
     }
 
     /**
+     * Returns the nth starting byte value, but does not advance.
+     */
+    pub fn peek_nth_start_byte(&self, mut count: usize) -> Option<u8> {
+        let mut index = self.head;
+        while count > 0 {
+            index += 1;
+            if Self::start_byte(*self.bytes.get(index)?) {
+                count -= 1;
+            }
+        }
+        Some(self.bytes[index])
+    }
+
+    /**
      * Returns the next char, but does not advance.
      *
      */
@@ -126,7 +140,6 @@ impl<'a> AsciiTokenizer<'a> {
     /**
      * Returns position of the current head
      */
-    #[deprecated]
     pub fn head(&self) -> usize {
         self.head
     }
