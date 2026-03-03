@@ -1,5 +1,5 @@
 use crate::database::{
-    parser::ascii::{Ascii, seeker::AsciiSeeker},
+    parser::ascii::Ascii,
     statement::{BuildSQL, SqlStatement, delcat},
 };
 

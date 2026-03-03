@@ -22,7 +22,7 @@ use super::{
     statement::{BuildSQL, join::JoinExt},
 };
 
-pub mod component;
+// pub mod component;
 pub mod date;
 pub mod daterange;
 pub mod datetime;

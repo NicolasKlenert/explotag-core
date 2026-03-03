@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::fmt::Display;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::num::NonZero;
 use std::path::Path;
 use std::str::{FromStr, from_utf8};
@@ -11,10 +11,10 @@ use serde::ser::{SerializeStruct, SerializeTuple};
 
 use crate::constants::{MAX_BYTES_TEMPLATE, MAX_FALLBACKS_PER_INSERTION, MAX_INSERTIONS_PER_RULE};
 use crate::database::parser::Span;
+use crate::database::parser::ascii::tokenizer::AsciiTokenizer;
 use crate::database::tag::{NamedTag, Payload, PayloadType};
 
 use crate::database::parser::ascii::Ascii;
-use crate::database::parser::ascii::seeker::AsciiSeeker;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DataCaptureRuleError {
@@ -53,8 +53,12 @@ struct InsertionArg {
 }
 
 impl InsertionArg {
+    pub fn new(start: u8, end: u8) -> Self {
+        Self { start, end }
+    }
+
     pub fn parse(s: &str, span: Span) -> InsertionArg {
-        let (start, end) = if let Some(inner) = s[span.start()..span.end()].strip_prefix('@') {
+        let (start, end) = if let Some(inner) = s.strip_prefix('@') {
             // try to parse number
             match inner.parse::<u8>() {
                 Ok(n) => (n, 0),
@@ -115,29 +119,29 @@ impl InsertionLocation {
         }
     }
 
-    /**
-     * Parses the span for arguments. The span also gives the start and end locations.
-     */
-    pub fn parse(s: &str, span: Span) -> Result<InsertionLocation, DataCaptureRuleError> {
+    pub fn parse(seeker: &mut AsciiTokenizer) -> Result<InsertionLocation, DataCaptureRuleError> {
+        let mut res = Self::new();
         let mut counter = 0;
-        let mut args = [Default::default(); MAX_FALLBACKS_PER_INSERTION + 1];
 
-        let mut seeker = AsciiSeeker::start_from(s, span.start());
+        seeker.until_ascii(Ascii::LeftCurlyBracket);
+        res.start = seeker.head() as u8;
+
         while seeker
-            .current()
+            .peek_ascii()
             .is_some_and(|a| a != Ascii::RightCurlyBracket)
         {
-            seeker.discard();
-            seeker.advance_until_either(Ascii::VerticalLine, Ascii::RightCurlyBracket);
-            args[counter] = InsertionArg::parse(s, seeker.collect());
+            seeker.next_ascii();
+            let (arg, span) = seeker
+                .until_ascii_fn(|a| a == Ascii::VerticalLine || a == Ascii::RightCurlyBracket);
+            res.args[counter] = InsertionArg::parse(arg, span);
             counter += 1;
         }
 
-        Ok(Self {
-            start: span.start() as u8,
-            end: span.end() as u8,
-            args,
-        })
+        // discard right curly bracket
+        seeker.next_ascii();
+        res.end = seeker.head() as u8;
+
+        Ok(res)
     }
 
     pub fn empty(&self) -> bool {
@@ -218,15 +222,11 @@ impl InsertionTemplate {
         }
         self.size = template.len() as u8;
         self.template[0..template.len()].copy_from_slice(template.as_bytes());
-        // parse and find locations {name} or {@1}
-        let mut seeker = AsciiSeeker::new(template);
-        seeker.advance_until(Ascii::LeftCurlyBracket);
+        // parse and find locations {@name} or {@1}
+        let mut seeker = AsciiTokenizer::new(template);
         let mut counter = 0;
         while !seeker.eof() {
-            seeker.discard_tail();
-            let range = seeker.collect_to(Ascii::RightCurlyBracket);
-            self.insertions[counter] = InsertionLocation::parse(template, range)?;
-            seeker.advance_until(Ascii::LeftCurlyBracket);
+            self.insertions[counter] = InsertionLocation::parse(&mut seeker)?;
             counter += 1;
         }
         Ok(())
@@ -608,8 +608,41 @@ mod tests {
 
     use crate::{
         constants::MAX_BYTES_TEMPLATE,
-        datacatpure::{DataCaptureRule, DataCaptureRules, InsertionTemplate},
+        database::parser::Span,
+        datacatpure::{
+            DataCaptureRule, DataCaptureRules, InsertionArg, InsertionLocation, InsertionTemplate,
+        },
     };
+
+    fn find(haystack: &str, needle: &str) -> InsertionLocation {
+        let mut loc = InsertionLocation::new();
+        let start = haystack.find(needle).unwrap();
+        let end = start + needle.len();
+        loc.start = start as u8;
+        loc.end = end as u8;
+        let mut counter = start + 1;
+        for (index, split) in needle[1..needle.len() - 1].split("|").enumerate() {
+            loc.args[index] = InsertionArg::parse(split, Span::new(counter, counter + split.len()));
+            counter += split.len() + 1;
+        }
+        loc
+    }
+
+    #[test]
+    fn test_insertion_locations() {
+        let haystack = "name:{@1}:othername:{@named}";
+        let template = InsertionTemplate::new(haystack).unwrap();
+        assert_eq!(template.number_of_insertions(), 2);
+        assert_eq!(template.insertions[0], find(haystack, "{@1}"));
+        assert_eq!(template.insertions[1], find(haystack, "{@named}"));
+
+        // fallback test
+        let haystack = "name:{@10|fallback}:othername:{@named}";
+        let template = InsertionTemplate::new(haystack).unwrap();
+        assert_eq!(template.number_of_insertions(), 2);
+        assert_eq!(template.insertions[0], find(haystack, "{@10|fallback}"));
+        assert_eq!(template.insertions[1], find(haystack, "{@named}"));
+    }
 
     #[test]
     fn test_insertion_template() {

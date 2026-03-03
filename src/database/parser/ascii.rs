@@ -1,5 +1,3 @@
-pub mod reader;
-pub mod seeker;
 pub mod tokenizer;
 
 #[allow(dead_code)]

@@ -4,30 +4,7 @@ use smartstring::alias::String;
 
 use crate::database::parser::ascii::tokenizer::AsciiTokenizer;
 
-use super::{
-    Span,
-    ascii::{Ascii, seeker::AsciiSeeker},
-};
-
-#[deprecated]
-pub fn as_ident(source: &str) -> String {
-    let mut ident = String::new();
-    let mut seeker = AsciiSeeker::new(source);
-    while let Some(c) = seeker.current() {
-        if c == Ascii::QuotationMark {
-            ident.push_str(seeker.consume());
-            seeker.discard();
-        } else if c == Ascii::ReverseSolidus {
-            ident.push_str(seeker.consume());
-            seeker.discard();
-            seeker.next();
-        } else {
-            seeker.next();
-        }
-    }
-    ident.push_str(seeker.consume());
-    ident
-}
+use super::{Span, ascii::Ascii};
 
 pub trait TokenizeStringExtTrait {
     fn tokenize(self) -> TokenizedString;
