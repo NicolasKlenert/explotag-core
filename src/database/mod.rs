@@ -1,6 +1,5 @@
 mod column;
 pub mod file;
-mod folder;
 pub mod parser;
 mod query;
 mod statement;
@@ -35,7 +34,7 @@ use std::{
     str::FromStr,
 };
 
-use column::{ToSqlInsertionParam};
+use column::ToSqlInsertionParam;
 use file::{FileHash, FileId, FileModified};
 use parser::ParseError;
 use query::{Query, tag::TagQuery};
@@ -43,12 +42,13 @@ use statement::{BuildSQL, SqlStatement, delcat, join::JoinExt};
 use tag::{Payload, PayloadType, Tag, TagId, date::Date, manager::TagManager, none::NoPayload};
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
-use rusqlite::{
-    Connection, ErrorCode, OptionalExtension, ToSql, fallible_iterator::FallibleIterator,
-};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, ToSql};
 
 use crate::{
-    database::{column::DynamicSqlParam, tag::{integer::Integer, stringcontainer::StringContainer}},
+    database::{
+        column::DynamicSqlParam,
+        tag::{integer::Integer, stringcontainer::StringContainer},
+    },
     datamanager::FileData,
     error::{DataError, TagManagerError},
 };

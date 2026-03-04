@@ -134,7 +134,7 @@ impl<'a> SqlStatement<'a> {
         &self.sql
     }
 
-    pub fn params(&self) -> &Vec<ToSqlOutput> {
+    pub fn params(&self) -> &Vec<ToSqlOutput<'_>> {
         &self.params
     }
 

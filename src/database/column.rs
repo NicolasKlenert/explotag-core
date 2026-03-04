@@ -1,6 +1,4 @@
-use rusqlite::types::{FromSql, ToSqlOutput, ValueRef};
-
-use super::parser::ParseError;
+use rusqlite::types::ToSqlOutput;
 
 // mod create;
 // mod param;
@@ -86,11 +84,12 @@ pub trait SqlColumn {
 
 /**
  * Contiguos simple enum from 0..n without any fields.
- * 
+ *
  * Default implementations assumes empty enum representing exactly 1 column.
  */
-pub trait SimpleEnum 
-where Self: Sized,
+pub trait SimpleEnum
+where
+    Self: Sized,
 {
     const SIZE: u8;
     fn into_u8(self) -> u8;
@@ -143,28 +142,29 @@ where
      * Return the value linked to a specific column.
      */
     fn param(&self, datapoint: Self::Column) -> ToSqlOutput;
-    
+
     /**
      * Returns the column information.
      */
     fn info(column: Self::Column) -> SqlColumnInformation;
 
-    fn columns() -> impl ExactSizeIterator<Item = Self::Column>{
+    fn columns() -> impl ExactSizeIterator<Item = Self::Column> {
         (0..Self::Column::SIZE).map(|index| Self::Column::from_u8(index))
     }
-    fn infos() -> impl ExactSizeIterator<Item = SqlColumnInformation>{
+    fn infos() -> impl ExactSizeIterator<Item = SqlColumnInformation> {
         Self::columns().map(|col| Self::info(col))
     }
-    fn names() -> impl ExactSizeIterator<Item = &'static str>{
+    fn names() -> impl ExactSizeIterator<Item = &'static str> {
         Self::infos().map(|info| info.name)
     }
-    fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput>{
+    fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput> {
         Self::columns().map(|col| self.param(col))
     }
 }
 
 pub trait DynamicSqlParam
-where Self: Sized,
+where
+    Self: Sized,
 {
     fn tablename(&self) -> &'static str;
     fn size(&self) -> usize;
@@ -204,7 +204,7 @@ impl<T: ToSqlInsertionParam> DynamicSqlParam for T {
     fn names(&self) -> impl ExactSizeIterator<Item = &'static str> {
         T::names()
     }
-    
+
     fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput> {
         T::params(&self)
     }

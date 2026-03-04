@@ -1,18 +1,16 @@
-use std::error::Error;
 use std::fmt::Display;
 use std::fs::File;
-use std::io::{Read, Seek, Write};
-use std::num::NonZero;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::str::{FromStr, from_utf8};
 
-use regex::{CaptureNames, Captures, Regex};
+use regex::{Captures, Regex};
 use serde::ser::{SerializeStruct, SerializeTuple};
 
 use crate::constants::{MAX_BYTES_TEMPLATE, MAX_FALLBACKS_PER_INSERTION, MAX_INSERTIONS_PER_RULE};
 use crate::database::parser::Span;
 use crate::database::parser::ascii::tokenizer::AsciiTokenizer;
-use crate::database::tag::{NamedTag, Payload, PayloadType};
+use crate::database::tag::{NamedTag, PayloadType};
 
 use crate::database::parser::ascii::Ascii;
 
@@ -53,10 +51,6 @@ struct InsertionArg {
 }
 
 impl InsertionArg {
-    pub fn new(start: u8, end: u8) -> Self {
-        Self { start, end }
-    }
-
     pub fn parse(s: &str, span: Span) -> InsertionArg {
         let (start, end) = if let Some(inner) = s.strip_prefix('@') {
             // try to parse number

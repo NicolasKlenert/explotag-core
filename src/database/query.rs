@@ -1,5 +1,5 @@
 use crate::database::column::ToSqlInsertionParam;
-use crate::database::statement::{delcat, join::JoinExt};
+use crate::database::statement::delcat;
 use crate::database::tag::manager::TagManager;
 use crate::database::tag::none::NoPayload;
 
@@ -12,7 +12,6 @@ use super::{
 };
 use relation::Relation;
 use rusqlite::ToSql;
-use smallvec::SmallVec;
 
 pub mod condition;
 pub mod relation;

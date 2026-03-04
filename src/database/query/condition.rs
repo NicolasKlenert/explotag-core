@@ -1,48 +1,12 @@
 use rusqlite::ToSql;
-use smallvec::SmallVec;
 
 use crate::database::{
-    statement::delcat,
-    tag::{Payload, PayloadType, TagId},
     BuildSQL,
+    statement::delcat,
+    tag::{Payload, TagId},
 };
 
-use super::{relation::Relation, SqlStatement};
-use crate::database::statement::stack::StackExt;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum QueryConditionToken {
-    Payload(Payload),
-    Relation(Relation),
-    And,
-    Or,
-    Not,
-    LeftParenthesis,
-    RightParenthesis,
-}
-
-impl<'a> BuildSQL<'a> for &QueryConditionToken {
-    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        todo!()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StringTagConditionQuery {
-    pub(crate) tag: String,
-    pub(crate) relation: Relation,
-    pub(crate) payload: String,
-}
-
-impl StringTagConditionQuery {
-    pub fn new(tag: String, relation: Relation, payload: String) -> Self {
-        Self {
-            tag,
-            relation,
-            payload,
-        }
-    }
-}
+use super::{SqlStatement, relation::Relation};
 
 // TODO: we only want one condition, not multiple (!)
 // TODO: condition is relation operator and string payload

@@ -1,4 +1,3 @@
-use database::Database;
 use serde::{Deserialize, Serialize};
 pub mod config;
 pub mod database;
@@ -8,7 +7,6 @@ pub mod error;
 pub mod filemanager;
 mod list;
 pub mod mounts;
-pub mod multivec;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {}

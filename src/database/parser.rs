@@ -4,8 +4,6 @@ pub mod lexer;
 pub mod query;
 
 use std::fmt::Display;
-
-use lexer::TokenizedString;
 use thiserror::Error;
 
 // pub struct EmptyParseError {

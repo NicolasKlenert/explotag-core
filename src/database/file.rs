@@ -1,10 +1,4 @@
-use std::{
-    fmt::{Display, write},
-    fs::File,
-    io::Read,
-    path::Path,
-    str::{FromStr, from_utf8},
-};
+use std::{fmt::Display, fs::File, io::Read, path::Path, str::FromStr};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use rusqlite::{
