@@ -190,7 +190,7 @@ impl Lexer {
                     {
                         Self::advance(seeker, Token::NotEqual, 2)
                     } else {
-                        (Token::Not, Span::new(seeker.head() - 1, seeker.head()))
+                        (Token::Not, Span::new(seeker.offset() - 1, seeker.offset()))
                     }
                 }
                 Ascii::Ampersand => Self::advance(seeker, Token::And, 1),
@@ -204,7 +204,7 @@ impl Lexer {
                     } else if Some(Ascii::GreaterThanSign) == next {
                         Self::advance(seeker, Token::NotEqual, 2)
                     } else {
-                        (Token::Less, Span::new(seeker.head() - 1, seeker.head()))
+                        (Token::Less, Span::new(seeker.offset() - 1, seeker.offset()))
                     }
                 }
                 Ascii::GreaterThanSign => {
@@ -212,7 +212,10 @@ impl Lexer {
                     {
                         Self::advance(seeker, Token::GreaterOrEqual, 2)
                     } else {
-                        (Token::Greater, Span::new(seeker.head() - 1, seeker.head()))
+                        (
+                            Token::Greater,
+                            Span::new(seeker.offset() - 1, seeker.offset()),
+                        )
                     }
                 }
                 Ascii::QuotationMark => Self::read_quoted(seeker),
@@ -226,7 +229,7 @@ impl Lexer {
      */
     fn advance(seeker: &mut AsciiTokenizer, token: Token, size: usize) -> (Token, Span) {
         seeker.next_ascii();
-        let span = Span::new(seeker.head() - size, seeker.head());
+        let span = Span::new(seeker.offset() - size, seeker.offset());
         (token, span)
     }
 

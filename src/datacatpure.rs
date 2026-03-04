@@ -118,7 +118,7 @@ impl InsertionLocation {
         let mut counter = 0;
 
         seeker.until_ascii(Ascii::LeftCurlyBracket);
-        res.start = seeker.head() as u8;
+        res.start = seeker.offset() as u8;
 
         while seeker
             .peek_ascii()
@@ -133,7 +133,7 @@ impl InsertionLocation {
 
         // discard right curly bracket
         seeker.next_ascii();
-        res.end = seeker.head() as u8;
+        res.end = seeker.offset() as u8;
 
         Ok(res)
     }
