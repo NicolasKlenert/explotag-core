@@ -1,16 +1,9 @@
-use crate::database::{
-    column::{ColumnSet, CreateSet, SqlColumn, ToSqlInsertionParam},
-    parser::ParseError,
-};
+use crate::database::column::{SimpleEnum, SqlColumnInformation, ToSqlInsertionParam};
 
-use super::{FromRaw, ToRaw};
-use bytemuck::{AnyBitPattern, NoUninit};
 use rusqlite::types::ToSqlOutput;
 use std::str::FromStr;
 
 #[derive(
-    NoUninit,
-    AnyBitPattern,
     Clone,
     Copy,
     Default,
@@ -28,12 +21,6 @@ impl NoPayload {
         Self::default()
     }
 }
-impl FromRaw for NoPayload {
-    fn validate(&self) -> bool {
-        true
-    }
-}
-impl ToRaw for NoPayload {}
 
 impl FromStr for NoPayload {
     type Err = ();
@@ -50,55 +37,23 @@ impl FromStr for NoPayload {
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum NoPayloadData {}
 
-impl SqlColumn for NoPayloadData {
-    const SIZE: usize = 0;
-
-    fn name(&self) -> &'static str {
-        unreachable!()
-    }
-    fn info(&self) -> crate::database::SqlColumnInformation {
-        unreachable!()
-    }
-
-    fn into_u8(self) -> u8 {
-        0
-    }
-
+impl SimpleEnum for NoPayloadData {
+    const SIZE: u8 = 0;
     fn from_u8(val: u8) -> Self {
-        unreachable!()
+        unreachable!();
+    }
+    fn into_u8(self) -> u8 {
+        unreachable!();
     }
 }
 
 impl ToSqlInsertionParam for NoPayload {
     const TABLE: &'static str = "nonetag";
-    type Datapoint = NoPayloadData;
-
-    fn param(&self, _: Self::Datapoint) -> ToSqlOutput {
-        unreachable!()
+    type Column = NoPayloadData;
+    fn info(column: NoPayloadData) -> SqlColumnInformation {
+        unreachable!();
     }
-
-    fn parse_default(text: &str) -> Option<(Self, ColumnSet<Self::Datapoint>)> {
-        todo!()
+    fn param(&self, column: NoPayloadData) -> ToSqlOutput {
+        unreachable!();
     }
-
-    fn parse_with_mask(text: &str, _: &ColumnSet<Self::Datapoint>) -> Option<Self> {
-        todo!()
-    }
-
-    fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self> {
-        if data.is_empty() {
-            Some(Self::new())
-        } else {
-            None
-        }
-    }
-
-    // fn create(_: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {
-    //     Ok(NoPayload::new())
-    // }
-
-    // const COLUMNS: [&'static str; 0] = [];
-    // const COLUMN_TYPES: [SqlType; 0] = [];
-    // type ParamTypes = ();
-    // fn params(&self) -> Self::ParamTypes {}
 }

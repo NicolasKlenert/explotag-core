@@ -1,14 +1,11 @@
 use crate::database::{
-    SqlColumnAffinity, SqlColumnInformation,
-    column::{ColumnSet, CreateSet, SqlColumn, ToSqlInsertionParam},
-    parser::ParseError,
+    column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
 };
 
 use super::{FromRaw, ToRaw, optionparse::OptionParseExt};
 use bytemuck::{AnyBitPattern, NoUninit};
-use rusqlite::{ToSql, types::FromSql, types::ToSqlOutput};
+use rusqlite::{ToSql, types::ToSqlOutput};
 use std::{fmt::Display, num::NonZeroU8, str::FromStr};
-use time::error::Parse;
 
 /**
  * Date with some specific rules: a 0 for month or day means that the month or date is unknown and should not be searched.
@@ -36,9 +33,9 @@ pub struct Date {
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 #[repr(u8)]
 pub enum DateData {
-    Year = 0b1,
-    Month = 0b10,
-    Day = 0b100,
+    Year,
+    Month,
+    Day,
 }
 
 pub const fn is_leap_year(year: u16) -> bool {
@@ -153,33 +150,8 @@ impl FromRaw for Date {
 
 impl ToRaw for Date {}
 
-impl SqlColumn for DateData {
-    const SIZE: usize = 3;
-
-    fn name(&self) -> &'static str {
-        match self {
-            DateData::Year => "year",
-            DateData::Month => "month",
-            DateData::Day => "day",
-        }
-    }
-
-    fn info(&self) -> SqlColumnInformation {
-        match self {
-            DateData::Year => SqlColumnInformation {
-                affinity: SqlColumnAffinity::Integer,
-                nullable: false,
-            },
-            DateData::Month => SqlColumnInformation {
-                affinity: SqlColumnAffinity::Integer,
-                nullable: true,
-            },
-            DateData::Day => SqlColumnInformation {
-                affinity: SqlColumnAffinity::Integer,
-                nullable: true,
-            },
-        }
-    }
+impl SimpleEnum for DateData {
+    const SIZE: u8 = 3;
 
     fn into_u8(self) -> u8 {
         self as u8
@@ -194,11 +166,11 @@ impl SqlColumn for DateData {
 impl ToSqlInsertionParam for Date {
     const TABLE: &'static str = "datetag";
     const PERMISSIVE_COMPARISON: bool = true;
-    type Datapoint = DateData;
+    type Column = DateData;
 
-    fn param(&self, datapoint: Self::Datapoint) -> ToSqlOutput {
+    fn param(&self, column: Self::Column) -> ToSqlOutput {
         // Implementation would be nicer if ToSql trait were impemented on Option<T>
-        match datapoint {
+        match column {
             // conversions can not fail
             DateData::Year => self.year.to_sql().unwrap(),
             DateData::Month => self.month.to_sql().unwrap(),
@@ -206,20 +178,32 @@ impl ToSqlInsertionParam for Date {
         }
     }
 
-    fn parse_default(text: &str) -> Option<(Self, ColumnSet<Self::Datapoint>)> {
-        todo!()
+    fn info(column: Self::Column) -> SqlColumnInformation {
+        match column {
+            DateData::Year => SqlColumnInformation {
+                name: "year",
+                affinity: SqlColumnAffinity::Integer,
+                nullable: false,
+            },
+            DateData::Month => SqlColumnInformation {
+                name: "month",
+                affinity: SqlColumnAffinity::Integer,
+                nullable: true,
+            },
+            DateData::Day => SqlColumnInformation {
+                name: "day",
+                affinity: SqlColumnAffinity::Integer,
+                nullable: true,
+            },
+        }
     }
 
-    fn parse_with_mask(text: &str, mask: &ColumnSet<Self::Datapoint>) -> Option<Self> {
-        todo!()
-    }
-
-    fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self> {
-        let year = data.get(DateData::Year)?;
-        let month = data.get(DateData::Month)?;
-        let day = data.get(DateData::Day)?;
-        Date::new_optional(year, month, day)
-    }
+    // fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self> {
+    //     let year = data.get(DateData::Year)?;
+    //     let month = data.get(DateData::Month)?;
+    //     let day = data.get(DateData::Day)?;
+    //     Date::new_optional(year, month, day)
+    // }
 
     // fn create(mut iter: super::CreateIterator<'_, Self::Datapoint>) -> Result<Self, ParseError> {
     //     let year: u16 = iter.next_convert()?;
@@ -229,8 +213,10 @@ impl ToSqlInsertionParam for Date {
     // }
 }
 
+#[cfg(test)]
 mod tests {
-    use super::*;
+    use std::num::NonZeroU8;
+    use super::Date;
 
     #[test]
     fn display_date() {

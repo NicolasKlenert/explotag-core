@@ -1,6 +1,5 @@
 use crate::database::{
-    SqlColumnAffinity, SqlColumnInformation,
-    column::{ColumnSet, CreateSet, SqlColumn, ToSqlInsertionParam},
+    column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
 };
 
 use bytemuck::{AnyBitPattern, NoUninit};
@@ -31,6 +30,18 @@ pub struct Integer {
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct IntegerData {}
 
+impl SimpleEnum for IntegerData {
+    const SIZE: u8 = 1;
+
+    fn into_u8(self) -> u8 {
+        1
+    }
+
+    fn from_u8(_: u8) -> Self {
+        IntegerData {  }
+    }
+}
+
 impl FromStr for Integer {
     type Err = ParseIntError;
 
@@ -48,49 +59,28 @@ impl Display for Integer {
     }
 }
 
-impl SqlColumn for IntegerData {
-    const SIZE: usize = 1;
+// Each data point needs column-names, a mask for that, tablename, params...
+impl ToSqlInsertionParam for Integer {
+    const TABLE: &'static str = "integertag";
+    type Column = IntegerData;
 
-    fn name(&self) -> &'static str {
-        "value"
+    fn param(&self, _: Self::Column) -> ToSqlOutput {
+        // conversions can not fail
+        self.value.to_sql().unwrap()
     }
 
-    fn info(&self) -> SqlColumnInformation {
+    fn info(_: Self::Column) -> SqlColumnInformation {
         SqlColumnInformation {
+            name: "value",
             affinity: SqlColumnAffinity::Integer,
             nullable: false,
         }
     }
 
-    fn into_u8(self) -> u8 {
-        0b1
-    }
 
-    fn from_u8(_: u8) -> Self {
-        Self {}
-    }
-}
 
-// Each data point needs column-names, a mask for that, tablename, params...
-impl ToSqlInsertionParam for Integer {
-    const TABLE: &'static str = "integertag";
-    type Datapoint = IntegerData;
-
-    fn param(&self, _: Self::Datapoint) -> ToSqlOutput {
-        // conversions can not fail
-        self.value.to_sql().unwrap()
-    }
-
-    fn parse_default(text: &str) -> Option<(Self, ColumnSet<Self::Datapoint>)> {
-        todo!()
-    }
-
-    fn parse_with_mask(text: &str, mask: &ColumnSet<Self::Datapoint>) -> Option<Self> {
-        todo!()
-    }
-
-    fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self> {
-        let value = data.get(IntegerData {})?;
-        Some(Integer { value })
-    }
+    // fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self> {
+    //     let value = data.get(IntegerData {})?;
+    //     Some(Integer { value })
+    // }
 }

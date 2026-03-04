@@ -91,7 +91,6 @@ macro_rules! delcat {
 }
 
 pub(crate) use delcat;
-use smallvec::SmallVec;
 
 /**
  * Object to create a statement with params. Rusqlite allows only to insert parameters after creating the sql string.

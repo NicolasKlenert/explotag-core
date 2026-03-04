@@ -1,6 +1,6 @@
 use super::date::Date;
 use bytemuck::{AnyBitPattern, NoUninit};
-use std::{fmt::Display, str::FromStr};
+use std::{str::FromStr};
 
 #[derive(NoUninit, AnyBitPattern, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(C)]
@@ -71,6 +71,7 @@ impl FromStr for DateRange {
 //     }
 // }
 
+#[cfg(test)]
 mod tests {
     use super::*;
 }

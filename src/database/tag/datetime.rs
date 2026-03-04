@@ -1,8 +1,8 @@
-use crate::database::column::{SqlColumn, ToSqlInsertionParam};
+use crate::database::column::{SimpleEnum, ToSqlInsertionParam};
 
 use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
-use std::{fmt::Display, str::FromStr};
+use std::{fmt::Display};
 
 #[derive(
     NoUninit, AnyBitPattern, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize,
@@ -35,22 +35,14 @@ impl ToRaw for DateTime {}
 // #[repr(u8)]
 pub enum DateTimeData {}
 
-impl SqlColumn for DateTimeData {
-    const SIZE: usize = 1;
+impl SimpleEnum for DateTimeData {
+    const SIZE: u8 = 2;
 
     fn into_u8(self) -> u8 {
         todo!()
     }
 
-    fn from_u8(val: u8) -> Self {
-        todo!()
-    }
-
-    fn name(&self) -> &'static str {
-        todo!()
-    }
-
-    fn info(&self) -> crate::database::SqlColumnInformation {
+    fn from_u8(_: u8) -> Self {
         todo!()
     }
 }
@@ -58,26 +50,13 @@ impl SqlColumn for DateTimeData {
 impl ToSqlInsertionParam for DateTime {
     const TABLE: &'static str = "datetimetag";
     const PERMISSIVE_COMPARISON: bool = true;
-    type Datapoint = DateTimeData;
+    type Column = DateTimeData;
 
-    fn param(&self, datapoint: Self::Datapoint) -> rusqlite::types::ToSqlOutput {
+    fn param(&self, column: Self::Column) -> rusqlite::types::ToSqlOutput {
         todo!()
     }
-
-    fn parse_default(
-        text: &str,
-    ) -> Option<(Self, crate::database::column::ColumnSet<Self::Datapoint>)> {
-        todo!()
-    }
-
-    fn parse_with_mask(
-        text: &str,
-        mask: &crate::database::column::ColumnSet<Self::Datapoint>,
-    ) -> Option<Self> {
-        todo!()
-    }
-
-    fn create(data: crate::database::column::CreateSet<'_, Self::Datapoint>) -> Option<Self> {
+    
+    fn info(column: Self::Column) -> crate::database::column::SqlColumnInformation {
         todo!()
     }
 }

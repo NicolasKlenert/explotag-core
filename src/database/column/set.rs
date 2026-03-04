@@ -83,7 +83,7 @@ where
 
     pub fn param<V>(self, value: &V) -> ParamSet<V>
     where
-        V: ToSqlInsertionParam<Datapoint = T>,
+        V: ToSqlInsertionParam<Column = T>,
     {
         ParamSet::new(self, value)
     }

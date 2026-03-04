@@ -1,14 +1,11 @@
-use crate::database::{
-    SqlColumnAffinity, SqlColumnInformation,
-    column::{SqlColumn, ToSqlInsertionParam},
-    parser::ParseError,
-};
+use crate::database::column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam};
 
 use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
+use rusqlite::{ToSql, types::ToSqlOutput};
 use skillratings::glicko2::Glicko2Rating;
 use std::{
-    fmt::{Display, write},
+    fmt::{Display},
     num::ParseFloatError,
     str::FromStr,
 };
@@ -35,9 +32,9 @@ impl Display for Score {
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 #[repr(u8)]
 pub enum ScoreData {
-    Rating = 0b1,
-    Deviation = 0b10,
-    Volatility = 0b100,
+    Rating,
+    Deviation,
+    Volatility,
 }
 
 impl Default for Score {
@@ -91,34 +88,8 @@ impl FromRaw for Score {
 
 impl ToRaw for Score {}
 
-impl SqlColumn for ScoreData {
-    const SIZE: usize = 3;
-
-    fn name(&self) -> &'static str {
-        match self {
-            ScoreData::Rating => "rating",
-            ScoreData::Deviation => "deviation",
-            ScoreData::Volatility => "volatility",
-        }
-    }
-
-    fn info(&self) -> SqlColumnInformation {
-        match self {
-            ScoreData::Rating => SqlColumnInformation {
-                affinity: SqlColumnAffinity::Real,
-                nullable: false,
-            },
-            ScoreData::Deviation => SqlColumnInformation {
-                affinity: SqlColumnAffinity::Real,
-                nullable: true,
-            },
-            ScoreData::Volatility => SqlColumnInformation {
-                affinity: SqlColumnAffinity::Real,
-                nullable: true,
-            },
-        }
-    }
-
+impl SimpleEnum for ScoreData {
+    const SIZE: u8 = 3;
     fn into_u8(self) -> u8 {
         self as u8
     }
@@ -130,30 +101,40 @@ impl SqlColumn for ScoreData {
 
 impl ToSqlInsertionParam for Score {
     const TABLE: &'static str = "scoretag";
-    type Datapoint = ScoreData;
+    type Column = ScoreData;
 
-    fn param(&self, datapoint: Self::Datapoint) -> rusqlite::types::ToSqlOutput {
-        todo!()
+    fn info(column: Self::Column) -> SqlColumnInformation {
+        match column {
+            ScoreData::Rating => SqlColumnInformation {
+                name: "rating",
+                affinity: SqlColumnAffinity::Real,
+                nullable: false,
+            },
+            ScoreData::Deviation => SqlColumnInformation {
+                name: "deviation",
+                affinity: SqlColumnAffinity::Real,
+                nullable: true,
+            },
+            ScoreData::Volatility => SqlColumnInformation {
+                name: "volatility",
+                affinity: SqlColumnAffinity::Real,
+                nullable: true,
+            },
+        }
     }
 
-    fn parse_default(
-        text: &str,
-    ) -> Option<(Self, crate::database::column::ColumnSet<Self::Datapoint>)> {
-        todo!()
-    }
-
-    fn parse_with_mask(
-        text: &str,
-        mask: &crate::database::column::ColumnSet<Self::Datapoint>,
-    ) -> Option<Self> {
-        todo!()
-    }
-
-    fn create(data: crate::database::column::CreateSet<'_, Self::Datapoint>) -> Option<Self> {
-        todo!()
+    fn param(&self, column: Self::Column) -> rusqlite::types::ToSqlOutput {
+        ToSqlOutput::Owned(rusqlite::types::Value::Real(
+            match column {
+                ScoreData::Rating => f64::from_be_bytes(self.rating),
+                ScoreData::Deviation => f64::from_be_bytes(self.deviation),
+                ScoreData::Volatility => f64::from_be_bytes(self.volatility),
+            }
+        ))
     }
 }
 
+#[cfg(test)]
 mod tests {
     use super::*;
 

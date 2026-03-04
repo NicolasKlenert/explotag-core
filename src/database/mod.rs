@@ -5,6 +5,7 @@ pub mod parser;
 mod query;
 mod statement;
 pub mod tag;
+pub mod traits;
 
 // Because creating own database is a lot of work, we use surrealDB for now!
 
@@ -34,7 +35,7 @@ use std::{
     str::FromStr,
 };
 
-use column::{CreateSet, SqlColumn, ToSqlInsertionParam};
+use column::{ToSqlInsertionParam};
 use file::{FileHash, FileId, FileModified};
 use parser::ParseError;
 use query::{Query, tag::TagQuery};
@@ -47,46 +48,11 @@ use rusqlite::{
 };
 
 use crate::{
-    database::tag::{integer::Integer, stringcontainer::StringContainer},
+    database::{column::DynamicSqlParam, tag::{integer::Integer, stringcontainer::StringContainer}},
     datamanager::FileData,
     error::{DataError, TagManagerError},
 };
 use csv::{self};
-
-/**
- * This is different to SqlType, as null can not be an affinity
- */
-pub enum SqlColumnAffinity {
-    Text,
-    Integer,
-    Real,
-    Blob,
-}
-
-pub struct SqlColumnInformation {
-    pub affinity: SqlColumnAffinity,
-    pub nullable: bool,
-}
-
-impl SqlColumnInformation {
-    pub fn to_sql(&self) -> &'static str {
-        if self.nullable {
-            match self.affinity {
-                SqlColumnAffinity::Text => "TEXT",
-                SqlColumnAffinity::Integer => "INTEGER",
-                SqlColumnAffinity::Real => "REAL",
-                SqlColumnAffinity::Blob => "BLOB",
-            }
-        } else {
-            match self.affinity {
-                SqlColumnAffinity::Text => "TEXT NOT NULL",
-                SqlColumnAffinity::Integer => "INTEGER NOT NULL",
-                SqlColumnAffinity::Real => "REAL NOT NULL",
-                SqlColumnAffinity::Blob => "BLOB NOT NULL",
-            }
-        }
-    }
-}
 
 /**
  * This small helper function helps the compiler and acts as a type hint.
@@ -502,28 +468,28 @@ impl Database {
      *
      * ALSO: an error is never returned, we only panic
      */
-    fn add_tag_generic<T: ToSqlInsertionParam>(
+    fn add_tag_generic<T: DynamicSqlParam>(
         &self,
         file: FileId,
         tag: TagId,
         value: &T,
     ) -> Result<(), TagManagerError> {
-        let vars = Self::repeat_vars(T::columns().len() + 2);
+        let vars = Self::repeat_vars(value.size() + 2);
         //ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid
         let mut sql = format!(
             "INSERT INTO {} VALUES ({}) ON CONFLICT(fileid, tagid) DO ",
-            T::TABLE,
+            value.tablename(),
             vars
         );
-        if T::columns().is_empty() {
+        if value.size() == 0 {
             sql.push_str(" NOTHING");
         } else {
             sql.push_str(" UPDATE SET");
-            for column in T::columns().iter() {
+            for info in value.infos() {
                 sql.push(' ');
-                sql.push_str(column.name());
+                sql.push_str(info.name);
                 sql.push_str(" = excluded.");
-                sql.push_str(column.name());
+                sql.push_str(info.name);
                 sql.push_str(", ");
             }
             sql.pop();
@@ -533,7 +499,7 @@ impl Database {
         let mut stmt = self.conn.prepare(&sql).unwrap();
 
         // Check parameter count
-        if T::columns().len() + 2 != stmt.parameter_count() {
+        if value.size() + 2 != stmt.parameter_count() {
             // return Err(rusqlite::Error::InvalidParameterCount(
             //     self.params.len(),
             //     stmt.parameter_count(),
@@ -546,7 +512,7 @@ impl Database {
         stmt.raw_bind_parameter(2, tag)
             .expect("Binding Parameter failed");
         let mut cnt = 3;
-        for param in T::columns().param(value).iter() {
+        for param in value.params() {
             stmt.raw_bind_parameter(cnt, param)
                 .expect("Binding Parameter failed");
             cnt += 1;
@@ -630,7 +596,7 @@ impl Database {
     where
         T: ToSqlInsertionParam + Into<Payload>,
     {
-        let sql = match T::columns().is_empty() {
+        let sql = match T::columns().len() == 0 {
             true => delcat!(
                 "SELECT tagid from ",
                 T::TABLE,
@@ -639,7 +605,7 @@ impl Database {
             ),
             false => delcat!(
                 "SELECT tagid, ",
-                T::columns().names().join(", "),
+                T::names().join(", "),
                 " from ",
                 T::TABLE,
                 " WHERE fileid=",
@@ -648,17 +614,18 @@ impl Database {
         };
         println!("{:?}", sql);
         let mut stmt = sql.stmt(&self.conn).unwrap();
-        let results = sql
-            .rows(&mut stmt)
-            .unwrap()
-            .map(|row| {
-                let object = T::create(CreateSet::new(row)).ok_or(rusqlite::Error::InvalidQuery)?;
-                let tagid: TagId = row.get_ref_unwrap("tagid").into();
-                Ok(Tag::new(tagid, object.into()))
-            })
-            .iterator()
-            .flat_map(Result::ok);
-        tags.extend(results);
+        todo!();
+        // let results = sql
+        //     .rows(&mut stmt)
+        //     .unwrap()
+        //     .map(|row| {
+        //         let object = T::create(CreateSet::new(row)).ok_or(rusqlite::Error::InvalidQuery)?;
+        //         let tagid: TagId = row.get_ref_unwrap("tagid").into();
+        //         Ok(Tag::new(tagid, object.into()))
+        //     })
+        //     .iterator()
+        //     .flat_map(Result::ok);
+        // tags.extend(results);
     }
 
     fn repeat_vars(count: usize) -> String {
@@ -888,10 +855,10 @@ impl Database {
             tagid       INTEGER NOT NULL,",
             T::TABLE,
         );
-        for column in T::columns().iter() {
-            sql.push_str(column.name());
+        for column in T::infos() {
+            sql.push_str(column.name);
             sql.push_str("          ");
-            sql.push_str(column.info().to_sql());
+            sql.push_str(column.to_sql());
             sql.push(',');
         }
         sql.push_str(
