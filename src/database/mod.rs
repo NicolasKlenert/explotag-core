@@ -1,4 +1,3 @@
-pub mod bind;
 mod column;
 pub mod file;
 pub mod parser;
@@ -598,6 +597,12 @@ impl Database {
         T: ToSqlInsertionParam + Into<Payload>,
     {
         let sql = match T::columns().len() == 0 {
+            // true => {
+            //     bind!(
+            //         &mut sql,
+            //         "SELECT tagid from {#T::TABLE} WHERE fileid={&file}"
+            //     );
+            // }
             true => delcat!(
                 "SELECT tagid from ",
                 T::TABLE,

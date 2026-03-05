@@ -5,6 +5,9 @@ pub struct Join<I> {
     iter: I,
 }
 
+// TODO: implement Display for Join...
+// TODO: implement Bind<Binder> for Joind if Item implements Bind<Binder>
+
 impl<'a, I> BuildSQL<'a> for Join<I>
 where
     I: IntoIterator,

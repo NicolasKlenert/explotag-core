@@ -131,10 +131,8 @@ macro_rules! delcat {
 
 pub(crate) use delcat;
 
-use crate::database::{
-    bind::{Bind, Binder},
-    traits::{DBEncode, DBQueryBuilder},
-};
+use crate::bind::{Bind, Binder};
+use crate::database::traits::{DBEncode, DBQueryBuilder};
 
 /**
  * Object to create a statement with params. Rusqlite allows only to insert parameters after creating the sql string.
@@ -280,7 +278,7 @@ impl std::cmp::PartialEq<&str> for SqlStatement<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::bind::Binder;
+    use crate::bind::Binder;
 
     #[test]
     fn delcat() {
@@ -300,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn delcat2() {
+    fn bind() {
         let mut text = SqlStatement::new();
         let variable = "world".to_owned();
         let expression = &42;

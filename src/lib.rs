@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+pub mod bind;
 pub mod config;
 pub mod database;
 pub mod datacatpure;
