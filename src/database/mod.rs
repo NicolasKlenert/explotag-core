@@ -1,3 +1,4 @@
+pub mod bind;
 mod column;
 pub mod file;
 pub mod parser;

@@ -1,3 +1,6 @@
+use std::fmt::Display;
+
+use explotag_macros::bind;
 use rusqlite::{
     Connection, Rows, Statement, ToSql,
     types::{ToSqlOutput, Value},
@@ -6,8 +9,32 @@ use rusqlite::{
 pub mod join;
 pub mod stack;
 
+impl<'a> Binder for SqlStatement<'a> {
+    fn write_str(&mut self, s: &str) {
+        self.push_str(s);
+    }
+
+    fn bind<T>(&mut self, value: T)
+    where
+        T: Bind<Self>,
+    {
+        self.push_char('?');
+        value.bind(self);
+    }
+}
+
+#[deprecated]
 pub trait BuildSQL<'a> {
     fn build_sql(self, inserter: &mut SqlStatement<'a>);
+}
+
+impl<'a> Bind<SqlStatement<'a>> for String {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Text(self)));
+    }
 }
 
 impl<'a> BuildSQL<'a> for String {
@@ -35,6 +62,18 @@ impl<'a> BuildSQL<'a> for ToSqlOutput<'a> {
     }
 }
 
+impl<'a, T> Bind<SqlStatement<'a>> for &'a T
+where
+    T: ToSql,
+{
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(self.to_sql().expect("Error when building SQL"));
+    }
+}
+
 impl<'a, T> BuildSQL<'a> for &'a T
 where
     T: ToSql,
@@ -42,6 +81,15 @@ where
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         inserter.push_char('?');
         inserter.push_param(self.to_sql().expect("Error when building SQL"));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for usize {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(self as i64)));
     }
 }
 
@@ -68,16 +116,7 @@ impl<'a> BuildSQL<'a> for usize {
  */
 macro_rules! delcat {
     ($input:expr; $($element:expr),*) => {{
-        // let mut required = 0;
-        // $(
-        //     required += $element.len();
-        // )*
-        // let free = out.capacity() - out.len();
-        // if (free < required) {
-        //     out.reserve(required - free);
-        // }
         $(
-            // $input.push_str($element);
             BuildSQL::build_sql($element, $input);
         )*
     }};
@@ -92,6 +131,11 @@ macro_rules! delcat {
 
 pub(crate) use delcat;
 
+use crate::database::{
+    bind::{Bind, Binder},
+    traits::{DBEncode, DBQueryBuilder},
+};
+
 /**
  * Object to create a statement with params. Rusqlite allows only to insert parameters after creating the sql string.
  * However less bugs are created when parameters and sql string are not separated.
@@ -103,6 +147,39 @@ pub(crate) use delcat;
 pub struct SqlStatement<'a> {
     sql: String,
     params: Vec<ToSqlOutput<'a>>,
+}
+
+impl<'a> DBQueryBuilder<'a> for SqlStatement<'a> {
+    type Buffer = Vec<ToSqlOutput<'a>>;
+
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn push_str(&mut self, text: &'a str) {
+        self.sql.push_str(text);
+    }
+
+    fn push_string(&mut self, text: String) {
+        self.sql.push_str(&text);
+    }
+
+    fn push_char(&mut self, c: char) {
+        self.sql.push(c);
+    }
+
+    fn push_value<T>(&mut self, value: T)
+    where
+        T: 'a + DBEncode<'a, Self::Buffer>,
+    {
+        self.push_char('?');
+        value.encode(&mut self.params);
+    }
+
+    fn clear(&mut self) {
+        self.sql.clear();
+        self.params.clear();
+    }
 }
 
 impl<'a> SqlStatement<'a> {
@@ -203,6 +280,7 @@ impl std::cmp::PartialEq<&str> for SqlStatement<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::bind::Binder;
 
     #[test]
     fn delcat() {
@@ -219,5 +297,26 @@ mod tests {
             "word3"
         );
         assert_eq!(text, "word1word2word3");
+    }
+
+    #[test]
+    fn delcat2() {
+        let mut text = SqlStatement::new();
+        let variable = "world".to_owned();
+        let expression = &42;
+
+        bind!(&mut text, "Hello {variable} and {expression}");
+
+        // The macro should expand to:
+        // DBQueryBuilder::push_str("Hello ", &mut text);
+        // DBQueryBuilder::push_value(variable, &mut text);
+        // DBQueryBuilder::push_str(" and ", &mut text);
+        // DBQueryBuilder::push_value(expression, &mut text);
+
+        // Check that the SQL string is correct
+        assert_eq!(text.sql(), "Hello ? and ?");
+
+        // Check that we have the right number of parameters
+        assert_eq!(text.params().len(), 2);
     }
 }
