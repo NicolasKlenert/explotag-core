@@ -35,6 +35,7 @@ use std::{
 };
 
 use column::ToSqlInsertionParam;
+use explotag_macros::bind;
 use file::{FileHash, FileId, FileModified};
 use parser::ParseError;
 use query::{Query, tag::TagQuery};
@@ -44,6 +45,7 @@ use tag::{Payload, PayloadType, Tag, TagId, date::Date, manager::TagManager, non
 pub use rusqlite::types::Type as SqlType;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, ToSql};
 
+use crate::bind::Binder;
 use crate::{
     database::{
         column::DynamicSqlParam,
@@ -596,27 +598,30 @@ impl Database {
     where
         T: ToSqlInsertionParam + Into<Payload>,
     {
-        let sql = match T::columns().len() == 0 {
-            // true => {
-            //     bind!(
-            //         &mut sql,
-            //         "SELECT tagid from {#T::TABLE} WHERE fileid={&file}"
-            //     );
-            // }
-            true => delcat!(
-                "SELECT tagid from ",
-                T::TABLE,
-                " WHERE fileid=",
-                file.to_sql().unwrap()
+        let mut sql = SqlStatement::new();
+        match T::columns().len() == 0 {
+            true => bind!(
+                &mut sql,
+                "SELECT tagid from {#T::TABLE} WHERE fileid={&file}"
             ),
-            false => delcat!(
-                "SELECT tagid, ",
-                T::names().join(", "),
-                " from ",
-                T::TABLE,
-                " WHERE fileid=",
-                file.to_sql().unwrap()
+            // true => delcat!(
+            //     "SELECT tagid from ",
+            //     T::TABLE,
+            //     " WHERE fileid=",
+            //     file.to_sql().unwrap()
+            // ),
+            false => bind!(
+                &mut sql,
+                "SELECT tagid, {#T::names().join()} from {#T::TABLE} WHERE fileid={&file}"
             ),
+            // false => delcat!(
+            //     "SELECT tagid, ",
+            //     T::names().join(", "),
+            //     " from ",
+            //     T::TABLE,
+            //     " WHERE fileid=",
+            //     file.to_sql().unwrap()
+            // ),
         };
         println!("{:?}", sql);
         let mut stmt = sql.stmt(&self.conn).unwrap();

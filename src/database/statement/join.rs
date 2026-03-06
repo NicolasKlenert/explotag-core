@@ -1,48 +1,68 @@
-use super::BuildSQL;
+use std::fmt::Display;
 
-pub struct Join<I> {
-    join: &'static str,
-    iter: I,
+use crate::{
+    bind::{Bind, Binder},
+    database::column::{Sequence, SimpleEnum},
+};
+
+pub struct Join<S> {
+    seq: S,
 }
 
-// TODO: implement Display for Join...
-// TODO: implement Bind<Binder> for Joind if Item implements Bind<Binder>
-
-impl<'a, I> BuildSQL<'a> for Join<I>
+impl<S> Display for Join<S>
 where
-    I: IntoIterator,
-    I::Item: BuildSQL<'a>,
+    S: Sequence,
+    S::Item: Display,
 {
-    fn build_sql(self, inserter: &mut super::SqlStatement<'a>) {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut first = true;
-        for item in self.iter {
+        for item in self.seq.iter() {
             if first {
-                item.build_sql(inserter);
                 first = false;
+                write!(f, "{}", item)?;
             } else {
-                self.join.build_sql(inserter);
-                item.build_sql(inserter);
+                write!(f, ", ")?;
+                write!(f, "{}", item)?;
             }
         }
+        Ok(())
+    }
+}
+
+impl<B, S> Bind<B> for Join<S>
+where
+    B: Binder,
+    S: Sequence,
+    S::Item: Bind<B>,
+{
+    fn bind(self, binder: &mut B)
+    where
+        Self: Sized,
+    {
+        // binder.write_str("(");
+        let mut first = true;
+        for item in self.seq.iter() {
+            if first {
+                first = false;
+                binder.bind(item);
+            } else {
+                binder.write_str(", ");
+                binder.bind(item);
+            }
+        }
+        // binder.write_str(")");
     }
 }
 
 pub trait JoinExt
 where
-    Self: Sized + IntoIterator,
+    Self: Sized,
 {
-    fn join(self, join: &'static str) -> Join<Self::IntoIter>;
+    fn join(self) -> Join<Self>;
 }
 
-impl<'a, T> JoinExt for T
-where
-    T: IntoIterator,
-    T::Item: BuildSQL<'a>,
-{
-    fn join(self, join: &'static str) -> Join<Self::IntoIter> {
-        Join {
-            join,
-            iter: self.into_iter(),
-        }
+impl<'a, T> JoinExt for T {
+    fn join(self) -> Join<T> {
+        Join { seq: self }
     }
 }

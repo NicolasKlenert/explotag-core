@@ -1,3 +1,5 @@
+use std::{default, fmt::Display, marker::PhantomData};
+
 use rusqlite::types::ToSqlOutput;
 
 // mod create;
@@ -91,9 +93,13 @@ pub trait SimpleEnum
 where
     Self: Sized,
 {
-    const SIZE: u8;
+    const SIZE: usize;
     fn into_u8(self) -> u8;
     fn from_u8(_: u8) -> Self;
+
+    fn iter() -> impl ExactSizeIterator<Item = Self> {
+        (0..Self::SIZE as u8).map(Self::from_u8)
+    }
 }
 
 // unsafe fn enum_from_u32(val: u32) -> Self {
@@ -117,6 +123,119 @@ where
 //         _ => #core::hint::unreachable_unchecked(),
 //     }
 
+/// Sequence can be seen as a RandomAccessIterator where the Items are not consumed.
+pub trait Sequence {
+    type Item: ?Sized;
+    type Index: SimpleEnum;
+    fn get(&self, index: Self::Index) -> &Self::Item;
+
+    fn len(&self) -> usize {
+        Self::Index::SIZE as usize
+    }
+    fn iter(&self) -> impl ExactSizeIterator<Item = &Self::Item> {
+        Self::Index::iter().map(|index| self.get(index))
+    }
+}
+
+/// Wrapper to make an array to a Sequence given some SimpleEnum
+///
+/// Limitatin: N can not (yet) be implied by Enum::SIZE.
+pub struct SequenceArray<E, T, const N: usize>
+where
+    E: SimpleEnum,
+{
+    arr: [T; N],
+    phantom: PhantomData<E>,
+}
+
+impl<E, T, const N: usize> From<[T; N]> for SequenceArray<E, T, N>
+where
+    E: SimpleEnum,
+{
+    fn from(value: [T; N]) -> Self {
+        SequenceArray::new(value)
+    }
+}
+
+impl<E, T, const N: usize> SequenceArray<E, T, N>
+where
+    E: SimpleEnum,
+{
+    pub const fn new(arr: [T; N]) -> Self {
+        Self {
+            arr,
+            phantom: PhantomData {},
+        }
+    }
+}
+
+impl<E, T, const N: usize> IntoIterator for SequenceArray<E, T, N>
+where
+    E: SimpleEnum,
+{
+    type Item = T;
+    type IntoIter = <[T; N] as IntoIterator>::IntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.arr.into_iter()
+    }
+}
+
+impl<E, T, const N: usize> Sequence for SequenceArray<E, T, N>
+where
+    E: SimpleEnum,
+{
+    type Item = T;
+    type Index = E;
+
+    fn get(&self, index: Self::Index) -> &Self::Item {
+        &self.arr[index.into_u8() as usize]
+    }
+}
+
+/// Names is a sequence of str. It implements the Display method.
+#[derive(Debug)]
+pub struct Names<P: ?Sized> {
+    phantom: PhantomData<P>,
+}
+
+impl<P> Default for Names<P> {
+    fn default() -> Self {
+        Self {
+            phantom: Default::default(),
+        }
+    }
+}
+
+impl<P> Sequence for Names<P>
+where
+    P: ToSqlInsertionParam,
+{
+    type Item = &'static str;
+    type Index = P::Column;
+
+    fn get(&self, index: Self::Index) -> &Self::Item {
+        todo!()
+        // P::info(index).name
+    }
+}
+
+impl<P> Display for Names<P>
+where
+    P: ToSqlInsertionParam,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for i in 0..P::Column::SIZE as u8 {
+            let column = P::Column::from_u8(i);
+            if i != 0u8 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{}", P::info(column).name)?;
+        }
+        Ok(())
+    }
+}
+
 /**
  * Instead of having an enum, we save column informatin inside this one, so we need no SqlColumn datapoint...
  */
@@ -134,29 +253,28 @@ where
     const PERMISSIVE_COMPARISON: bool = false;
 
     // const generics in traits are currently not possible. Otherwise we would like:
-    // const COLUMNS: [SqlColumnInformation; SELF::SIZE];
+    // const SIZE: usize;
+    // const COLUMNS: [SqlColumnInformation; Self::SIZE];
+
     // workaround is a method column() and an enum:
     type Column: SimpleEnum;
 
-    /**
-     * Return the value linked to a specific column.
-     */
-    fn param(&self, datapoint: Self::Column) -> ToSqlOutput;
-
-    /**
-     * Returns the column information.
-     */
-    fn info(column: Self::Column) -> SqlColumnInformation;
-
+    // TODO: Theses structures do not implement Display trait. However it is necessary for our use case.
+    // TODO: instead of the display trait, a "consuming" Display trait would be fine as well,
+    // TODO: however the whole ecosystem does only work on the Display trait.
+    // TODO: Thus, names should return a "Signal" (generating Collection) and "Join" should be an extension to Signals (or we implement Display on Signal itself...)
     fn columns() -> impl ExactSizeIterator<Item = Self::Column> {
-        (0..Self::Column::SIZE).map(|index| Self::Column::from_u8(index))
+        Self::Column::iter()
     }
-    fn infos() -> impl ExactSizeIterator<Item = SqlColumnInformation> {
-        Self::columns().map(|col| Self::info(col))
-    }
-    fn names() -> impl ExactSizeIterator<Item = &'static str> {
-        Self::infos().map(|info| info.name)
-    }
+
+    /// Return the column information
+    fn infos() -> &'static impl Sequence<Item = SqlColumnInformation, Index = Self::Column>;
+
+    // fn names() -> &'static impl Sequence<Item: Display, Index = Self::Column> {
+    //     Self::infos()
+    // }
+
+    // Return the value linked to the columns
     fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput> {
         Self::columns().map(|col| self.param(col))
     }
@@ -174,7 +292,7 @@ where
     fn permissive_comparison(&self) -> bool;
 
     fn infos(&self) -> impl ExactSizeIterator<Item = SqlColumnInformation>;
-    fn names(&self) -> impl ExactSizeIterator<Item = &'static str>;
+    fn names(&self) -> impl Display;
     fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput>;
     // fn create(??) -> Option<Self> (Convert from ValueRef or so (SQL Row) to this data type)
 }
@@ -201,7 +319,7 @@ impl<T: ToSqlInsertionParam> DynamicSqlParam for T {
         T::infos()
     }
 
-    fn names(&self) -> impl ExactSizeIterator<Item = &'static str> {
+    fn names(&self) -> impl Display {
         T::names()
     }
 

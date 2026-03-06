@@ -1,5 +1,6 @@
-use crate::database::{
-    column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
+use crate::database::column::{
+    Sequence, SequenceArray, SimpleEnum, SqlColumnAffinity, SqlColumnInformation,
+    ToSqlInsertionParam,
 };
 
 use super::{FromRaw, ToRaw, optionparse::OptionParseExt};
@@ -44,6 +45,25 @@ pub const fn is_leap_year(year: u16) -> bool {
 }
 
 impl Date {
+    const INFO: SequenceArray<DateData, SqlColumnInformation, { DateData::SIZE }> =
+        SequenceArray::new([
+            SqlColumnInformation {
+                name: "year",
+                affinity: SqlColumnAffinity::Integer,
+                nullable: false,
+            },
+            SqlColumnInformation {
+                name: "month",
+                affinity: SqlColumnAffinity::Integer,
+                nullable: true,
+            },
+            SqlColumnInformation {
+                name: "day",
+                affinity: SqlColumnAffinity::Integer,
+                nullable: true,
+            },
+        ]);
+
     /**
      * Create a new date. Checks if the date is valid. None is set when we got 0.
      */
@@ -151,7 +171,7 @@ impl FromRaw for Date {
 impl ToRaw for Date {}
 
 impl SimpleEnum for DateData {
-    const SIZE: u8 = 3;
+    const SIZE: usize = 3;
 
     fn into_u8(self) -> u8 {
         self as u8
@@ -168,35 +188,41 @@ impl ToSqlInsertionParam for Date {
     const PERMISSIVE_COMPARISON: bool = true;
     type Column = DateData;
 
-    fn param(&self, column: Self::Column) -> ToSqlOutput {
-        // Implementation would be nicer if ToSql trait were impemented on Option<T>
-        match column {
-            // conversions can not fail
-            DateData::Year => self.year.to_sql().unwrap(),
-            DateData::Month => self.month.to_sql().unwrap(),
-            DateData::Day => self.day.to_sql().unwrap(),
-        }
+    fn infos()
+    -> &'static impl crate::database::column::Sequence<Item = SqlColumnInformation, Index = Self::Column>
+    {
+        &Self::INFO
     }
 
-    fn info(column: Self::Column) -> SqlColumnInformation {
-        match column {
-            DateData::Year => SqlColumnInformation {
-                name: "year",
-                affinity: SqlColumnAffinity::Integer,
-                nullable: false,
-            },
-            DateData::Month => SqlColumnInformation {
-                name: "month",
-                affinity: SqlColumnAffinity::Integer,
-                nullable: true,
-            },
-            DateData::Day => SqlColumnInformation {
-                name: "day",
-                affinity: SqlColumnAffinity::Integer,
-                nullable: true,
-            },
-        }
-    }
+    // fn param(&self, column: Self::Column) -> ToSqlOutput {
+    //     // Implementation would be nicer if ToSql trait were impemented on Option<T>
+    //     match column {
+    //         // conversions can not fail
+    //         DateData::Year => self.year.to_sql().unwrap(),
+    //         DateData::Month => self.month.to_sql().unwrap(),
+    //         DateData::Day => self.day.to_sql().unwrap(),
+    //     }
+    // }
+
+    // fn info(column: Self::Column) -> SqlColumnInformation {
+    //     match column {
+    //         DateData::Year => SqlColumnInformation {
+    //             name: "year",
+    //             affinity: SqlColumnAffinity::Integer,
+    //             nullable: false,
+    //         },
+    //         DateData::Month => SqlColumnInformation {
+    //             name: "month",
+    //             affinity: SqlColumnAffinity::Integer,
+    //             nullable: true,
+    //         },
+    //         DateData::Day => SqlColumnInformation {
+    //             name: "day",
+    //             affinity: SqlColumnAffinity::Integer,
+    //             nullable: true,
+    //         },
+    //     }
+    // }
 
     // fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self> {
     //     let year = data.get(DateData::Year)?;
@@ -215,8 +241,8 @@ impl ToSqlInsertionParam for Date {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU8;
     use super::Date;
+    use std::num::NonZeroU8;
 
     #[test]
     fn display_date() {
