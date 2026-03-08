@@ -1,15 +1,15 @@
 use rusqlite::ToSql;
 
 use crate::database::{
+    BuildSQL,
     file::FileId,
     statement::delcat,
     tag::{Payload, TagId},
-    BuildSQL,
 };
 
-use super::{relation::Relation, SqlStatement};
+use super::{SqlStatement, relation::Relation};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct TagQuery {
     file: FileId,
     tag: TagId,

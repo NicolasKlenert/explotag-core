@@ -29,30 +29,30 @@ where
     }
 }
 
-impl<B, S> Bind<B> for Join<S>
-where
-    B: Binder,
-    S: Sequence,
-    S::Item: Bind<B>,
-{
-    fn bind(self, binder: &mut B)
-    where
-        Self: Sized,
-    {
-        // binder.write_str("(");
-        let mut first = true;
-        for item in self.seq.iter() {
-            if first {
-                first = false;
-                binder.bind(item);
-            } else {
-                binder.write_str(", ");
-                binder.bind(item);
-            }
-        }
-        // binder.write_str(")");
-    }
-}
+// impl<B, S> Bind<B> for Join<S>
+// where
+//     B: Binder,
+//     S: Sequence,
+//     S::Item: Bind<B>,
+// {
+//     fn bind(self, binder: &mut B)
+//     where
+//         Self: Sized,
+//     {
+//         // binder.write_str("(");
+//         let mut first = true;
+//         for item in self.seq.iter() {
+//             if first {
+//                 first = false;
+//                 binder.bind(item);
+//             } else {
+//                 binder.write_str(", ");
+//                 binder.bind(item);
+//             }
+//         }
+//         // binder.write_str(")");
+//     }
+// }
 
 pub trait JoinExt
 where

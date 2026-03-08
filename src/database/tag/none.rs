@@ -1,18 +1,15 @@
-use crate::database::column::{SimpleEnum, SqlColumnInformation, ToSqlInsertionParam};
+use crate::{
+    bind::Bind,
+    database::{
+        column::{SimpleEnum, SqlColumnInformation, ToSqlInsertionParam},
+        statement::SqlStatement,
+    },
+};
 
 use rusqlite::types::ToSqlOutput;
 use std::str::FromStr;
 
-#[derive(
-    Clone,
-    Copy,
-    Default,
-    Debug,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(C)]
 pub struct NoPayload {}
 
@@ -38,7 +35,7 @@ impl FromStr for NoPayload {
 pub enum NoPayloadData {}
 
 impl SimpleEnum for NoPayloadData {
-    const SIZE: u8 = 0;
+    const SIZE: usize = 0;
     fn from_u8(val: u8) -> Self {
         unreachable!();
     }
@@ -49,11 +46,27 @@ impl SimpleEnum for NoPayloadData {
 
 impl ToSqlInsertionParam for NoPayload {
     const TABLE: &'static str = "nonetag";
-    type Column = NoPayloadData;
-    fn info(column: NoPayloadData) -> SqlColumnInformation {
-        unreachable!();
+
+    fn infos() -> &'static [SqlColumnInformation] {
+        &[]
     }
-    fn param(&self, column: NoPayloadData) -> ToSqlOutput {
-        unreachable!();
+    // type Column = NoPayloadData;
+}
+
+impl<'a> Bind<SqlStatement<'a>> for NoPayload {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        //no op
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a NoPayload {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        //no op
     }
 }

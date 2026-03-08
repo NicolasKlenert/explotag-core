@@ -7,6 +7,8 @@ use rusqlite::{
 };
 use xxhash_rust::xxh3::Xxh3;
 
+use crate::{bind::Bind, bind::Binder, database::statement::SqlStatement};
+
 // pub enum FileKind {
 //     Unknown,
 
@@ -123,7 +125,9 @@ impl ToSql for FileHash {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, explotag_macros::Bind,
+)]
 pub struct FileId {
     id: i64,
 }
@@ -137,6 +141,15 @@ impl FileId {
 impl From<i64> for FileId {
     fn from(value: i64) -> Self {
         FileId { id: value }
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a FileId {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        self.id.bind(binder)
     }
 }
 

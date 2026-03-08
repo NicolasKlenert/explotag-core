@@ -195,46 +195,31 @@ where
 
 /// Names is a sequence of str. It implements the Display method.
 #[derive(Debug)]
-pub struct Names<P: ?Sized> {
-    phantom: PhantomData<P>,
+pub struct Names {
+    info: &'static [SqlColumnInformation],
 }
 
-impl<P> Default for Names<P> {
-    fn default() -> Self {
-        Self {
-            phantom: Default::default(),
-        }
+impl Names {
+    pub fn new(info: &'static [SqlColumnInformation]) -> Self {
+        Self { info }
     }
 }
 
-impl<P> Sequence for Names<P>
-where
-    P: ToSqlInsertionParam,
-{
-    type Item = &'static str;
-    type Index = P::Column;
-
-    fn get(&self, index: Self::Index) -> &Self::Item {
-        todo!()
-        // P::info(index).name
-    }
-}
-
-impl<P> Display for Names<P>
-where
-    P: ToSqlInsertionParam,
-{
+impl Display for Names {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for i in 0..P::Column::SIZE as u8 {
-            let column = P::Column::from_u8(i);
-            if i != 0u8 {
+        let mut first = true;
+        for info in self.info {
+            if !first {
                 write!(f, ", ")?;
             }
-            write!(f, "{}", P::info(column).name)?;
+            first = false;
+            write!(f, "{}", info.name)?;
         }
         Ok(())
     }
 }
+
+pub struct Params {}
 
 /**
  * Instead of having an enum, we save column informatin inside this one, so we need no SqlColumn datapoint...
@@ -252,81 +237,63 @@ where
      */
     const PERMISSIVE_COMPARISON: bool = false;
 
-    // const generics in traits are currently not possible. Otherwise we would like:
-    // const SIZE: usize;
-    // const COLUMNS: [SqlColumnInformation; Self::SIZE];
+    /// Return the column information as slice?
+    fn infos() -> &'static [SqlColumnInformation];
 
-    // workaround is a method column() and an enum:
-    type Column: SimpleEnum;
-
-    // TODO: Theses structures do not implement Display trait. However it is necessary for our use case.
-    // TODO: instead of the display trait, a "consuming" Display trait would be fine as well,
-    // TODO: however the whole ecosystem does only work on the Display trait.
-    // TODO: Thus, names should return a "Signal" (generating Collection) and "Join" should be an extension to Signals (or we implement Display on Signal itself...)
-    fn columns() -> impl ExactSizeIterator<Item = Self::Column> {
-        Self::Column::iter()
-    }
-
-    /// Return the column information
-    fn infos() -> &'static impl Sequence<Item = SqlColumnInformation, Index = Self::Column>;
-
-    // fn names() -> &'static impl Sequence<Item: Display, Index = Self::Column> {
-    //     Self::infos()
-    // }
-
-    // Return the value linked to the columns
-    fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput> {
-        Self::columns().map(|col| self.param(col))
+    fn names() -> Names {
+        Names::new(Self::infos())
     }
 }
 
-pub trait DynamicSqlParam
-where
-    Self: Sized,
-{
-    fn tablename(&self) -> &'static str;
-    fn size(&self) -> usize;
-    fn is_empty(&self) -> bool {
-        self.size() == 0
-    }
-    fn permissive_comparison(&self) -> bool;
+// pub trait DynamicSqlParam
+// where
+//     Self: Sized,
+// {
+//     fn tablename(&self) -> &'static str;
+//     fn size(&self) -> usize;
+//     fn is_empty(&self) -> bool {
+//         self.size() == 0
+//     }
+//     fn permissive_comparison(&self) -> bool;
 
-    fn infos(&self) -> impl ExactSizeIterator<Item = SqlColumnInformation>;
-    fn names(&self) -> impl Display;
-    fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput>;
-    // fn create(??) -> Option<Self> (Convert from ValueRef or so (SQL Row) to this data type)
-}
+//     fn infos(&self) -> impl ExactSizeIterator<Item = SqlColumnInformation>;
+//     fn names(&self) -> impl Display;
+//     fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput>;
+//     // fn create(??) -> Option<Self> (Convert from ValueRef or so (SQL Row) to this data type)
+// }
 
-// GOAL: FromSql and BuildSQL should be automatically implemented for SqlParam (maybe even DynamicSqlParam?)
-impl<T: ToSqlInsertionParam> DynamicSqlParam for T {
-    fn tablename(&self) -> &'static str {
-        Self::TABLE
-    }
+// // GOAL: FromSql and BuildSQL should be automatically implemented for SqlParam (maybe even DynamicSqlParam?)
+// impl<T: ToSqlInsertionParam> DynamicSqlParam for T {
+//     fn tablename(&self) -> &'static str {
+//         Self::TABLE
+//     }
 
-    fn size(&self) -> usize {
-        T::Column::SIZE as usize
-    }
+//     fn size(&self) -> usize {
+//         T::Column::SIZE as usize
+//     }
 
-    fn is_empty(&self) -> bool {
-        T::Column::SIZE == 0
-    }
+//     fn is_empty(&self) -> bool {
+//         T::Column::SIZE == 0
+//     }
 
-    fn permissive_comparison(&self) -> bool {
-        Self::PERMISSIVE_COMPARISON
-    }
+//     fn permissive_comparison(&self) -> bool {
+//         Self::PERMISSIVE_COMPARISON
+//     }
 
-    fn infos(&self) -> impl ExactSizeIterator<Item = SqlColumnInformation> {
-        T::infos()
-    }
+//     fn infos(&self) -> impl ExactSizeIterator<Item = SqlColumnInformation> {
+//         T::infos()
+//     }
 
-    fn names(&self) -> impl Display {
-        T::names()
-    }
+//     fn names(&self) -> impl Display {
+//         T::names()
+//     }
 
-    fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput> {
-        T::params(&self)
-    }
-}
+//     fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput> {
+//         T::params(&self)
+//     }
+// }
+
+// TODO: tags should implement Bind<Binder> where they bind their values one after another.
 
 #[cfg(test)]
 mod tests {
@@ -337,16 +304,16 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn column_iterator() {
-        // assert_eq!(NoPayload::new().columns().len(), 0);
-        assert_eq!(NoPayload::columns().next(), None);
+    // #[test]
+    // fn column_iterator() {
+    //     // assert_eq!(NoPayload::new().columns().len(), 0);
+    //     assert_eq!(NoPayload::columns().next(), None);
 
-        // assert_eq!(Date::new(2024,1,1).unwrap().columns().size(), 3);
-        let mut iter = Date::columns();
-        assert_eq!(iter.next(), Some(DateData::Year));
-        assert_eq!(iter.next(), Some(DateData::Month));
-        assert_eq!(iter.next(), Some(DateData::Day));
-        assert_eq!(iter.next(), None);
-    }
+    //     // assert_eq!(Date::new(2024,1,1).unwrap().columns().size(), 3);
+    //     let mut iter = Date::columns();
+    //     assert_eq!(iter.next(), Some(DateData::Year));
+    //     assert_eq!(iter.next(), Some(DateData::Month));
+    //     assert_eq!(iter.next(), Some(DateData::Day));
+    //     assert_eq!(iter.next(), None);
+    // }
 }

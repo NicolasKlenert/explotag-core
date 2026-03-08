@@ -1,15 +1,39 @@
-use crate::database::column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam};
+use crate::{
+    bind::Bind,
+    bind::Binder,
+    database::{
+        column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
+        statement::SqlStatement,
+    },
+};
 
-use rusqlite::{ToSql, types::ToSqlOutput};
 use std::{fmt::Display, num::ParseIntError, str::FromStr};
 
 /**
  * Unsigned integer values. Mostly used for external ids or a simple score system.
  */
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+    explotag_macros::Bind,
+)]
 #[repr(C)]
 pub struct StringContainer {
     value: String,
+}
+
+impl StringContainer {
+    const INFO: [SqlColumnInformation; 1] = [SqlColumnInformation {
+        name: "value",
+        affinity: SqlColumnAffinity::Text,
+        nullable: false,
+    }];
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -35,7 +59,7 @@ impl Display for StringContainer {
 }
 
 impl SimpleEnum for StringData {
-    const SIZE: u8 = 1;
+    const SIZE: usize = 1;
 
     fn into_u8(self) -> u8 {
         todo!()
@@ -49,18 +73,24 @@ impl SimpleEnum for StringData {
 // Each data point needs column-names, a mask for that, tablename, params...
 impl ToSqlInsertionParam for StringContainer {
     const TABLE: &'static str = "stringtag";
-    type Column = StringData;
 
-    fn info(column: Self::Column) -> SqlColumnInformation {
-        SqlColumnInformation {
-            name: "value",
-            affinity: SqlColumnAffinity::Text,
-            nullable: false,
-        }
+    fn infos() -> &'static [SqlColumnInformation] {
+        &Self::INFO
     }
+    // type Column = StringData;
 
-    fn param(&self, _: Self::Column) -> ToSqlOutput {
-        // conversions can not fail
-        self.value.to_sql().unwrap()
+    // fn param(&self, _: Self::Column) -> ToSqlOutput {
+    //     // conversions can not fail
+    //     self.value.to_sql().unwrap()
+    // }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a StringContainer {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        // self.value.as_str() is nicer in this case, but in general we may want to do it like that...
+        (&self.value).bind(binder);
     }
 }

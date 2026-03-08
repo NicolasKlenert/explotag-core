@@ -1,9 +1,13 @@
-use crate::database::{
-    column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
+use crate::{
+    bind::Bind,
+    bind::Binder,
+    database::{
+        column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
+        statement::SqlStatement,
+    },
 };
 
 use bytemuck::{AnyBitPattern, NoUninit};
-use rusqlite::{ToSql, types::ToSqlOutput};
 use std::{fmt::Display, num::ParseIntError, str::FromStr};
 
 /**
@@ -21,24 +25,33 @@ use std::{fmt::Display, num::ParseIntError, str::FromStr};
     Ord,
     serde::Serialize,
     serde::Deserialize,
+    explotag_macros::Bind,
 )]
 #[repr(C)]
 pub struct Integer {
     value: u64,
 }
 
+impl Integer {
+    const INFO: [SqlColumnInformation; 1] = [SqlColumnInformation {
+        name: "value",
+        affinity: SqlColumnAffinity::Integer,
+        nullable: false,
+    }];
+}
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct IntegerData {}
 
 impl SimpleEnum for IntegerData {
-    const SIZE: u8 = 1;
+    const SIZE: usize = 1;
 
     fn into_u8(self) -> u8 {
         1
     }
 
     fn from_u8(_: u8) -> Self {
-        IntegerData {  }
+        IntegerData {}
     }
 }
 
@@ -62,25 +75,28 @@ impl Display for Integer {
 // Each data point needs column-names, a mask for that, tablename, params...
 impl ToSqlInsertionParam for Integer {
     const TABLE: &'static str = "integertag";
-    type Column = IntegerData;
 
-    fn param(&self, _: Self::Column) -> ToSqlOutput {
-        // conversions can not fail
-        self.value.to_sql().unwrap()
+    fn infos() -> &'static [SqlColumnInformation] {
+        &Self::INFO
     }
+    // type Column = IntegerData;
 
-    fn info(_: Self::Column) -> SqlColumnInformation {
-        SqlColumnInformation {
-            name: "value",
-            affinity: SqlColumnAffinity::Integer,
-            nullable: false,
-        }
-    }
-
-
+    // fn param(&self, _: Self::Column) -> ToSqlOutput {
+    //     // conversions can not fail
+    //     self.value.to_sql().unwrap()
+    // }
 
     // fn create(data: CreateSet<'_, Self::Datapoint>) -> Option<Self> {
     //     let value = data.get(IntegerData {})?;
     //     Some(Integer { value })
     // }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a Integer {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        self.value.bind(binder);
+    }
 }

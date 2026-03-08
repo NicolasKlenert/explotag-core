@@ -1,11 +1,13 @@
-use crate::database::column::{
-    Sequence, SequenceArray, SimpleEnum, SqlColumnAffinity, SqlColumnInformation,
-    ToSqlInsertionParam,
+use crate::{
+    bind::{Bind, Binder},
+    database::{
+        column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
+        statement::SqlStatement,
+    },
 };
 
 use super::{FromRaw, ToRaw, optionparse::OptionParseExt};
 use bytemuck::{AnyBitPattern, NoUninit};
-use rusqlite::{ToSql, types::ToSqlOutput};
 use std::{fmt::Display, num::NonZeroU8, str::FromStr};
 
 /**
@@ -23,12 +25,33 @@ use std::{fmt::Display, num::NonZeroU8, str::FromStr};
     Ord,
     serde::Serialize,
     serde::Deserialize,
+    explotag_macros::Bind,
 )]
 #[repr(C)]
 pub struct Date {
     year: u16,
     month: Option<NonZeroU8>,
     day: Option<NonZeroU8>,
+}
+
+impl Date {
+    const INFO: [SqlColumnInformation; 3] = [
+        SqlColumnInformation {
+            name: "year",
+            affinity: SqlColumnAffinity::Integer,
+            nullable: false,
+        },
+        SqlColumnInformation {
+            name: "month",
+            affinity: SqlColumnAffinity::Integer,
+            nullable: true,
+        },
+        SqlColumnInformation {
+            name: "day",
+            affinity: SqlColumnAffinity::Integer,
+            nullable: true,
+        },
+    ];
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -45,25 +68,6 @@ pub const fn is_leap_year(year: u16) -> bool {
 }
 
 impl Date {
-    const INFO: SequenceArray<DateData, SqlColumnInformation, { DateData::SIZE }> =
-        SequenceArray::new([
-            SqlColumnInformation {
-                name: "year",
-                affinity: SqlColumnAffinity::Integer,
-                nullable: false,
-            },
-            SqlColumnInformation {
-                name: "month",
-                affinity: SqlColumnAffinity::Integer,
-                nullable: true,
-            },
-            SqlColumnInformation {
-                name: "day",
-                affinity: SqlColumnAffinity::Integer,
-                nullable: true,
-            },
-        ]);
-
     /**
      * Create a new date. Checks if the date is valid. None is set when we got 0.
      */
@@ -186,11 +190,9 @@ impl SimpleEnum for DateData {
 impl ToSqlInsertionParam for Date {
     const TABLE: &'static str = "datetag";
     const PERMISSIVE_COMPARISON: bool = true;
-    type Column = DateData;
+    // type Column = DateData;
 
-    fn infos()
-    -> &'static impl crate::database::column::Sequence<Item = SqlColumnInformation, Index = Self::Column>
-    {
+    fn infos() -> &'static [SqlColumnInformation] {
         &Self::INFO
     }
 
@@ -237,6 +239,22 @@ impl ToSqlInsertionParam for Date {
     //     let day: Option<NonZeroU8> = iter.next_convert()?;
     //     Self::new_optional(year, month, day).ok_or(ParseError::InvalidPayload)
     // }
+}
+
+// TODO: derive BindRef has the same effect
+impl<'a, B: Binder> Bind<B> for &'a Date
+where
+    u16: Bind<B>,
+    Option<NonZeroU8>: Bind<B>,
+{
+    fn bind(self, binder: &mut B)
+    where
+        Self: Sized,
+    {
+        self.year.bind(binder);
+        self.month.bind(binder);
+        self.day.bind(binder);
+    }
 }
 
 #[cfg(test)]

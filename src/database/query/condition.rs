@@ -18,7 +18,7 @@ use super::{SqlStatement, relation::Relation};
 // TODO: Then the created object with the relation gets translated to sql....
 // TODO: Notice: Most operations only work on the same type. Well...all of them.
 // TODO: So we sould parse the payload given the type! Then each type can have the relation operations!
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TagConditionQuery {
     //TODO: instead of tagId, we should only have tagname! -> generic with either TagName or TagId
     pub(crate) tag: TagId,

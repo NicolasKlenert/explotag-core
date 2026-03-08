@@ -1,11 +1,27 @@
-use crate::database::column::{SimpleEnum, ToSqlInsertionParam};
+use crate::{
+    bind::Bind,
+    bind::Binder,
+    database::{
+        column::{SimpleEnum, SqlColumnInformation, ToSqlInsertionParam},
+        statement::SqlStatement,
+    },
+};
 
 use super::{FromRaw, ToRaw};
 use bytemuck::{AnyBitPattern, NoUninit};
-use std::{fmt::Display};
+use std::fmt::Display;
 
 #[derive(
-    NoUninit, AnyBitPattern, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+    NoUninit,
+    AnyBitPattern,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    explotag_macros::Bind,
 )]
 #[repr(C)]
 pub struct Time {}
@@ -16,6 +32,10 @@ pub struct Time {}
 //         todo!()
 //     }
 // }
+
+impl Time {
+    const INFO: [SqlColumnInformation; 0] = [];
+}
 
 impl Display for Time {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -35,7 +55,7 @@ impl ToRaw for Time {}
 pub enum TimeData {}
 
 impl SimpleEnum for TimeData {
-    const SIZE: u8 = 1;
+    const SIZE: usize = 1;
 
     fn into_u8(self) -> u8 {
         todo!()
@@ -49,13 +69,18 @@ impl SimpleEnum for TimeData {
 impl ToSqlInsertionParam for Time {
     const TABLE: &'static str = "timetag";
     const PERMISSIVE_COMPARISON: bool = true;
-    type Column = TimeData;
 
-    fn param(&self, datapoint: Self::Column) -> rusqlite::types::ToSqlOutput {
-        todo!()
+    fn infos() -> &'static [SqlColumnInformation] {
+        &Self::INFO
     }
-    
-    fn info(column: Self::Column) -> crate::database::column::SqlColumnInformation {
+    // type Column = TimeData;
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a Time {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
         todo!()
     }
 }

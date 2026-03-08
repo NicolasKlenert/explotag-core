@@ -14,7 +14,10 @@ use rusqlite::{
 use score::Score;
 use time::Time;
 
-use crate::database::tag::{integer::Integer, stringcontainer::StringContainer};
+use crate::{
+    bind::Bind,
+    database::tag::{integer::Integer, stringcontainer::StringContainer},
+};
 
 use super::statement::SqlStatement;
 use super::{
@@ -34,7 +37,7 @@ pub mod score;
 pub mod stringcontainer;
 pub mod time;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Tag {
     pub tag: TagId,
     pub payload: Payload,
@@ -126,7 +129,12 @@ pub trait ToRaw: Sized + bytemuck::NoUninit {
 // PERFORMANCE: For ease of use, we should act on Strings the whole time UNTIL we need to parse it in DB.
 // PERFORMANCE: This might be a tad slow but the ergonomics are so much better?! -> DB needs to act differently depending on payload...
 
-#[derive(Debug, PartialEq, Eq, Clone, serde::Serialize, serde::Deserialize)]
+/// Payload enum with all possible payloads of a tag.
+///
+/// Eq Trait is not implemented, as some payload may have f64.
+/// As NaN == NaN is false, Equality does not hold true.
+/// As NaN is usally not used as payload, we can use a wrapper disallowing NaN. See ordered_float crate.
+#[derive(Debug, PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 pub enum Payload {
     None(NoPayload),
     Integer(Integer),
@@ -352,12 +360,8 @@ impl<'a> BuildSQL<'a> for &'a Payload {
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
         inserter.push_char('(');
         match self {
-            Payload::None(nopayload) => NoPayload::params(nopayload)
-                .join(", ")
-                .build_sql(inserter),
-            Payload::Date(date) => Date::params(date)
-                .join(", ")
-                .build_sql(inserter),
+            Payload::None(nopayload) => NoPayload::params(nopayload).join(", ").build_sql(inserter),
+            Payload::Date(date) => Date::params(date).join(", ").build_sql(inserter),
             _ => todo!(),
         }
         inserter.push_char(')');
@@ -437,6 +441,15 @@ pub struct TagId {
 impl From<i64> for TagId {
     fn from(value: i64) -> Self {
         TagId { id: value }
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for TagId {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        self.id.bind(binder)
     }
 }
 

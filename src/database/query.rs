@@ -27,7 +27,7 @@ pub mod tag;
  * 6) Sort Tag MUST be unique!
  */
 
-#[derive(Debug, PartialEq, Eq, Default)]
+#[derive(Debug, PartialEq, Default)]
 pub struct Query {
     tags: Vec<QueryTagToken>,
     sort: Option<TagId>,
@@ -38,7 +38,7 @@ pub struct Query {
 /**
  * Sorted after precedence (higher is stronger)
  */
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum QueryTagToken {
     StringTag(String),
     StringPayload(String),

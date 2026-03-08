@@ -45,12 +45,9 @@ use tag::{Payload, PayloadType, Tag, TagId, date::Date, manager::TagManager, non
 pub use rusqlite::types::Type as SqlType;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, ToSql};
 
-use crate::bind::Binder;
+use crate::bind::{Bind, Binder};
 use crate::{
-    database::{
-        column::DynamicSqlParam,
-        tag::{integer::Integer, stringcontainer::StringContainer},
-    },
+    database::tag::{integer::Integer, stringcontainer::StringContainer},
     datamanager::FileData,
     error::{DataError, TagManagerError},
 };
@@ -470,56 +467,86 @@ impl Database {
      *
      * ALSO: an error is never returned, we only panic
      */
-    fn add_tag_generic<T: DynamicSqlParam>(
+    fn add_tag_generic<'a, T>(
         &self,
         file: FileId,
         tag: TagId,
-        value: &T,
-    ) -> Result<(), TagManagerError> {
-        let vars = Self::repeat_vars(value.size() + 2);
-        //ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid
-        let mut sql = format!(
-            "INSERT INTO {} VALUES ({}) ON CONFLICT(fileid, tagid) DO ",
-            value.tablename(),
-            vars
+        value: &'a T,
+    ) -> Result<(), TagManagerError>
+    where
+        T: ToSqlInsertionParam,
+        &'a T: Bind<SqlStatement<'a>>,
+    {
+        // TODO: do this better....
+        let mut sql = SqlStatement::new();
+
+        bind!(
+            &mut sql,
+            "INSERT INTO {#T::TABLE} VALUES ({file}, {tag}, {value}) ON CONFLICT (fileid, tagid) DO "
         );
-        if value.size() == 0 {
-            sql.push_str(" NOTHING");
+
+        if T::infos().len() == 0 {
+            bind!(&mut sql, "NOTHING");
         } else {
-            sql.push_str(" UPDATE SET");
-            for info in value.infos() {
-                sql.push(' ');
-                sql.push_str(info.name);
-                sql.push_str(" = excluded.");
-                sql.push_str(info.name);
-                sql.push_str(", ");
+            bind!(&mut sql, "UPDATE SET ");
+        }
+
+        let mut first = true;
+        for info in T::infos() {
+            if !first {
+                sql.seperator();
             }
-            sql.pop();
-            sql.pop();
+            first = false;
+            bind!(&mut sql, "{#info.name} = excluded.{#info.name}");
         }
-        sql.push(';');
-        let mut stmt = self.conn.prepare(&sql).unwrap();
+        bind!(&mut sql, ";");
 
-        // Check parameter count
-        if value.size() + 2 != stmt.parameter_count() {
-            // return Err(rusqlite::Error::InvalidParameterCount(
-            //     self.params.len(),
-            //     stmt.parameter_count(),
-            // ));
-            panic!("Wrong numbers of parameters!");
-        }
+        todo!("sql must be executed");
 
-        stmt.raw_bind_parameter(1, file)
-            .expect("Binding Parameter failed");
-        stmt.raw_bind_parameter(2, tag)
-            .expect("Binding Parameter failed");
-        let mut cnt = 3;
-        for param in value.params() {
-            stmt.raw_bind_parameter(cnt, param)
-                .expect("Binding Parameter failed");
-            cnt += 1;
-        }
-        stmt.raw_execute().expect("Error in add_tag");
+        // let vars = Self::repeat_vars(value.size() + 2);
+        // //ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid
+        // let mut sql = format!(
+        //     "INSERT INTO {} VALUES ({}) ON CONFLICT(fileid, tagid) DO ",
+        //     value.tablename(),
+        //     vars
+        // );
+        // if value.size() == 0 {
+        //     sql.push_str(" NOTHING");
+        // } else {
+        //     sql.push_str(" UPDATE SET");
+        //     for info in value.infos() {
+        //         sql.push(' ');
+        //         sql.push_str(info.name);
+        //         sql.push_str(" = excluded.");
+        //         sql.push_str(info.name);
+        //         sql.push_str(", ");
+        //     }
+        //     sql.pop();
+        //     sql.pop();
+        // }
+        // sql.push(';');
+        // let mut stmt = self.conn.prepare(&sql).unwrap();
+
+        // // Check parameter count
+        // if value.size() + 2 != stmt.parameter_count() {
+        //     // return Err(rusqlite::Error::InvalidParameterCount(
+        //     //     self.params.len(),
+        //     //     stmt.parameter_count(),
+        //     // ));
+        //     panic!("Wrong numbers of parameters!");
+        // }
+
+        // stmt.raw_bind_parameter(1, file)
+        //     .expect("Binding Parameter failed");
+        // stmt.raw_bind_parameter(2, tag)
+        //     .expect("Binding Parameter failed");
+        // let mut cnt = 3;
+        // for param in value.params() {
+        //     stmt.raw_bind_parameter(cnt, param)
+        //         .expect("Binding Parameter failed");
+        //     cnt += 1;
+        // }
+        // stmt.raw_execute().expect("Error in add_tag");
         Ok(())
     }
 
@@ -599,7 +626,7 @@ impl Database {
         T: ToSqlInsertionParam + Into<Payload>,
     {
         let mut sql = SqlStatement::new();
-        match T::columns().len() == 0 {
+        match T::infos().len() == 0 {
             true => bind!(
                 &mut sql,
                 "SELECT tagid from {#T::TABLE} WHERE fileid={&file}"
@@ -612,7 +639,7 @@ impl Database {
             // ),
             false => bind!(
                 &mut sql,
-                "SELECT tagid, {#T::names().join()} from {#T::TABLE} WHERE fileid={&file}"
+                "SELECT tagid, {#T::names()} from {#T::TABLE} WHERE fileid={&file}"
             ),
             // false => delcat!(
             //     "SELECT tagid, ",
@@ -639,6 +666,7 @@ impl Database {
         // tags.extend(results);
     }
 
+    #[deprecated]
     fn repeat_vars(count: usize) -> String {
         assert_ne!(count, 0);
         let mut s = "?,".repeat(count);

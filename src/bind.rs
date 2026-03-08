@@ -34,11 +34,48 @@ pub trait Binder {
         write!(Adapter(self), "{}", text).expect("error when formatting `text`");
     }
 
+    /// Implement this method if writing char can be faster than converting to str first.
+    fn write_char(&mut self, char: char) {
+        let mut buffer = [0u8; 4];
+        self.write_str(char.encode_utf8(&mut buffer));
+    }
+
     /// Bind a value to the binder (all User Input should be binded!)
+    ///
+    /// The default implemetation adds a placeholder for each binding value.
     fn bind<T>(&mut self, value: T)
     where
         T: Bind<Self>,
     {
+        self.placeholder();
         value.bind(self);
+    }
+
+    /// API is used for binding. The placeholder (if there exists one) is added to the string for binding a value.
+    fn placeholder(&mut self) {
+        self.write_str("?");
+    }
+
+    // Instead of  more API, each implementation can be "smarter" -> binding multiple one after another creates the seperators.
+    // /// API is used when binding structs with mutliple values. They may call this function.
+    // ///
+    // /// The default function adds a seperator between each bind.
+    // fn bind_multiple<I>(&mut self, iter: I)
+    // where
+    //     I: IntoIterator<Item: Bind<Self>>,
+    // {
+    //     let mut first = true;
+    //     for item in iter {
+    //         if !first {
+    //             self.seperator();
+    //         }
+    //         first = false;
+    //         self.bind(item);
+    //     }
+    // }
+
+    /// API used for binding. Seperators are so often used, it just makes sense.
+    fn seperator(&mut self) {
+        self.write_str(", ");
     }
 }

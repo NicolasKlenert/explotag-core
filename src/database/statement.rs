@@ -1,4 +1,7 @@
-use std::fmt::Display;
+use std::{
+    fmt::{Display, Write},
+    num::NonZero,
+};
 
 use explotag_macros::bind;
 use rusqlite::{
@@ -18,7 +21,11 @@ impl<'a> Binder for SqlStatement<'a> {
     where
         T: Bind<Self>,
     {
-        self.push_char('?');
+        // check if last call was a bind
+        if self.sql.ends_with("?") {
+            self.sql.write_str(", ");
+        }
+        self.write_str("?");
         value.bind(self);
     }
 }
@@ -34,6 +41,26 @@ impl<'a> Bind<SqlStatement<'a>> for String {
         Self: Sized,
     {
         binder.push_param(ToSqlOutput::Owned(Value::Text(self)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a String {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        self.as_str().bind(binder);
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a str {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Borrowed(rusqlite::types::ValueRef::Text(
+            self.as_bytes(),
+        )));
     }
 }
 
@@ -62,17 +89,18 @@ impl<'a> BuildSQL<'a> for ToSqlOutput<'a> {
     }
 }
 
-impl<'a, T> Bind<SqlStatement<'a>> for &'a T
-where
-    T: ToSql,
-{
-    fn bind(self, binder: &mut SqlStatement<'a>)
-    where
-        Self: Sized,
-    {
-        binder.push_param(self.to_sql().expect("Error when building SQL"));
-    }
-}
+// impl<'a, T> Bind<SqlStatement<'a>> for &'a T
+// where
+//     T: ToSql,
+// {
+//     fn bind(self, binder: &mut SqlStatement<'a>)
+//     where
+//         Self: Sized,
+//     {
+//         binder.push_param(self.to_sql().expect("Error when building SQL"));
+//  Motte schmusen. Schwori schmusen;
+//     }
+// }
 
 impl<'a, T> BuildSQL<'a> for &'a T
 where
@@ -84,6 +112,8 @@ where
     }
 }
 
+// TODO: declarative macro for that -> changes: type to implement, type to convert
+
 impl<'a> Bind<SqlStatement<'a>> for usize {
     fn bind(self, binder: &mut SqlStatement<'a>)
     where
@@ -92,6 +122,153 @@ impl<'a> Bind<SqlStatement<'a>> for usize {
         binder.push_param(ToSqlOutput::Owned(Value::Integer(self as i64)));
     }
 }
+
+impl<'a> Bind<SqlStatement<'a>> for &'a usize {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(*self as i64)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for u64 {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(self as i64)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a u64 {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(*self as i64)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for i64 {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(self)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a i64 {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(*self)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for i32 {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(self as i64)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a i32 {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(*self as i64)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for f64 {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Real(self)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a f64 {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Real(*self)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for u16 {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(self as i64)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a u16 {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(*self as i64)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for NonZero<u8> {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(self.get() as i64)));
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a NonZero<u8> {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        binder.push_param(ToSqlOutput::Owned(Value::Integer(self.get() as i64)));
+    }
+}
+
+impl<'a, T> Bind<SqlStatement<'a>> for Option<T>
+where
+    T: Bind<SqlStatement<'a>>,
+{
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        match self {
+            Some(val) => val.bind(binder),
+            None => binder.push_param(ToSqlOutput::Owned(Value::Null)),
+        };
+    }
+}
+
+// impl<'a, T> Bind<SqlStatement<'a>> for &'a Option<T>
+// where
+//     &'a T: Bind<SqlStatement<'a>>,
+// {
+//     fn bind(self, binder: &mut SqlStatement<'a>)
+//     where
+//         Self: Sized,
+//     {
+//         match self {
+//             Some(val) => val.bind(binder),
+//             None => binder.push_param(ToSqlOutput::Owned(Value::Null)),
+//         };
+//     }
+// }
 
 impl<'a> BuildSQL<'a> for usize {
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
