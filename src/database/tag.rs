@@ -17,7 +17,7 @@ use time::Time;
 use crate::{
     bind::{Bind, Binder},
     database::{
-        column::Names,
+        column::{Names, SqlColumnInformation},
         tag::{integer::Integer, stringcontainer::StringContainer},
     },
 };
@@ -272,6 +272,18 @@ impl PayloadType {
             PayloadType::String => StringContainer::PERMISSIVE_COMPARISON,
             PayloadType::Date => Date::PERMISSIVE_COMPARISON,
             _ => todo!(),
+        }
+    }
+
+    pub fn infos(&self) -> &[SqlColumnInformation] {
+        match self {
+            PayloadType::None => NoPayload::infos(),
+            PayloadType::Integer => Integer::infos(),
+            PayloadType::Score => Score::infos(),
+            PayloadType::String => StringContainer::infos(),
+            PayloadType::Date => Date::infos(),
+            PayloadType::Time => Time::infos(),
+            PayloadType::DateTime => DateTime::infos(),
         }
     }
 

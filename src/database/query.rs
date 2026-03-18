@@ -1,24 +1,64 @@
 use crate::bind::Bind;
 use crate::bind::Binder;
 use crate::database::parser::Span;
-use crate::database::statement::delcat;
 use crate::database::tag::PayloadType;
 use crate::database::tag::manager::TagManager;
 
 use super::statement::SqlStatement;
 use super::{
-    BuildSQL,
     parser::{ParseError, query::QueryParser},
     tag::Payload,
     tag::TagId,
 };
 use explotag_macros::bind;
 use relation::Relation;
-use rusqlite::ToSql;
 
 pub mod condition;
 pub mod relation;
 pub mod tag;
+
+#[derive(Debug, PartialEq, Default)]
+pub enum SortTag {
+    #[default]
+    None,
+    Raw(String),
+    Tag((TagId, PayloadType)),
+}
+
+#[derive(Debug, PartialEq, Default)]
+pub struct SortOption {
+    tag: SortTag,
+    ascending: bool,
+}
+
+impl SortOption {
+    pub fn sort(&mut self, tag: String) {
+        self.tag = SortTag::Raw(tag);
+    }
+
+    pub fn resolve<T: TagManager>(&mut self, tm: &T) -> Result<(), ()> {
+        let SortTag::Raw(tag) = &self.tag else {
+            return Ok(());
+        };
+        let Ok(val) = tm.get(tag) else {
+            return Err(());
+        };
+        self.tag = SortTag::Tag(val);
+        Ok(())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tag == SortTag::None
+    }
+
+    pub fn tag(&self) -> Option<(TagId, PayloadType)> {
+        match self.tag {
+            SortTag::None => None,
+            SortTag::Raw(_) => None,
+            SortTag::Tag(val) => Some(val),
+        }
+    }
+}
 
 /**
  * Query Pipeline:
@@ -29,12 +69,10 @@ pub mod tag;
  * 5) Non successfull payload parsing is ignored (as long as another valid tagid was found). [basically different payload types are just different payloads]
  * 6) Sort Tag MUST be unique!
  */
-
 #[derive(Debug, PartialEq, Default)]
 pub struct Query {
     tags: Vec<QueryTagToken>,
-    sort: Option<TagId>,
-    sort_descending: bool,
+    sort: SortOption,
     errors: Vec<ParseError>,
 }
 
@@ -87,14 +125,18 @@ impl Query {
         QueryParser::parse(query)
     }
 
+    pub fn sort(mut self, tag: &str) -> Self {
+        self.sort.sort(tag.to_owned());
+        self
+    }
+
     pub fn with_tokens<T>(iter: T) -> Self
     where
         T: IntoIterator<Item = QueryTagToken>,
     {
         Self {
             tags: iter.into_iter().collect(),
-            sort: None,
-            sort_descending: false,
+            sort: Default::default(),
             errors: Vec::new(),
         }
     }
@@ -160,7 +202,12 @@ impl Query {
                 _ => { /* noop */ }
             }
         }
-        // go through all query tokens and change identifiers with tm
+
+        // sort option
+        self.sort
+            .resolve(tm)
+            .expect("errors should be saves (as ParseError?)");
+
         self
     }
 
@@ -213,7 +260,6 @@ impl Query {
         Self {
             tags: result,
             sort: self.sort,
-            sort_descending: self.sort_descending,
             errors: self.errors,
         }
     }
@@ -259,7 +305,6 @@ impl Query {
         Self {
             tags: stack,
             sort: self.sort,
-            sort_descending: self.sort_descending,
             errors: self.errors,
         }
     }
@@ -354,10 +399,15 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Query {
     where
         Self: Sized,
     {
-        bind!(binder, "SELECT id, name, path");
-        // TODO: sort
-        // inserter.push(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload",
-        bind!(binder, " FROM file t1");
+        if let Some((id, kind)) = self.sort.tag() {
+            // (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload
+            bind!(
+                binder,
+                "SELECT id, name, path, {#kind.columns()} FROM file t1 LEFT JOIN {#kind.tablename()} tsort ON t1.id = tsort.fileid AND tsort.tagid = {id}"
+            );
+        } else {
+            bind!(binder, "SELECT id, name, path FROM file t1");
+        }
         if !self.tags.is_empty() {
             bind!(binder, " WHERE");
         }
@@ -401,6 +451,19 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Query {
             }
             index += 1;
         }
+        if let Some((_, kind)) = self.sort.tag() {
+            bind!(binder, " ORDER BY");
+            let sd = if self.sort.ascending { "ASC" } else { "DESC" };
+            let mut first = true;
+            for info in kind.infos() {
+                if first {
+                    first = false;
+                    bind!(binder, " {#info.name} {#sd} NULLS LAST");
+                } else {
+                    bind!(binder, ", {#info.name} {#sd} NULLS LAST");
+                }
+            }
+        }
         // if self.sort.is_some() {
         //     bind!(binder, " ORDER BY sorting_payload");
         //     if self.sort_descending {
@@ -410,109 +473,6 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Query {
         bind!(binder, ";");
     }
 }
-
-impl<'a> BuildSQL<'a> for &'a Query {
-    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        inserter.push_str("SELECT id AS fileid");
-        if let Some(id) = self.sort.as_ref() {
-            inserter.push(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload",
-            [id.to_sql().expect("SQL Conversion failed")]);
-        }
-        inserter.push_str(" FROM file t1");
-        if !self.tags.is_empty() {
-            inserter.push_str(" WHERE");
-        }
-        let mut index = 0;
-        while index < self.tags.len() {
-            match &self.tags[index] {
-                QueryTagToken::StringTag(str) | QueryTagToken::StringPayload(str) => {
-                    delcat!(inserter; " ", str.as_str())
-                }
-                QueryTagToken::Tag((id, kind)) => {
-                    bind!(
-                        inserter,
-                        " EXISTS (SELECT 1 FROM {#kind.tablename()} t2 WHERE t2.fileid = t1.id AND t2.tagid = {id}"
-                    );
-                    // we need to check if there is relation and payload
-                    if let Some(QueryTagToken::Relation(relation)) = self.tags.get(index + 1)
-                        && let Some(QueryTagToken::Payload(payload)) = self.tags.get(index + 2)
-                    {
-                        if kind.permissive_comparison() {
-                            bind!(
-                                inserter,
-                                " AND (({#kind.columns()}) {#relation} ({payload})) IS NOT FALSE"
-                            );
-                        } else {
-                            bind!(inserter, " AND ({#kind.columns()}) {#relation} ({payload})");
-                        }
-                    }
-                    bind!(inserter, ")");
-
-                    //     // TODO: also payload columns and payload have do be surrounded with "(...)"
-                    //     delcat!(inserter; " EXISTS (SELECT 1 FROM ", kind.tablename(),
-                    //     " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", id, ")");
-                    //     if payload.discriminant().permissive_comparison() {
-                    //         delcat!(
-                    //             " AND (",
-                    //             // payload.columns(),
-                    //             relation,
-                    //             payload,
-                    //             ") IS NOT FALSE)"
-                    //         );
-                    //     } else {
-                    //         delcat!(" AND ", "payload.columns()", relation, payload, ")");
-                    //     }
-                    //     index += 2;
-                    // } else {
-                    //     // TODO: get type of tag --> should be included in id?
-                    //     delcat!(inserter; " EXISTS (SELECT 1 FROM ", kind.tablename(),
-                    //     " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", id, ")");
-                    // }
-                }
-                QueryTagToken::Relation(_) | QueryTagToken::Payload(_) => {
-                    panic!("Relation or Payload without tag")
-                }
-                QueryTagToken::Not => inserter.push_str(" NOT"),
-                QueryTagToken::ExplicitAnd | QueryTagToken::ImplicitAnd => {
-                    inserter.push_str(" AND")
-                }
-                QueryTagToken::Or => inserter.push_str(" OR"),
-                QueryTagToken::LeftParenthesis => inserter.push_char('('),
-                QueryTagToken::RightParenthesis => inserter.push_char(')'),
-            }
-            index += 1;
-        }
-        if self.sort.is_some() {
-            inserter.push_str(" ORDER BY sorting_payload");
-            if self.sort_descending {
-                inserter.push_str(" DESC");
-            }
-        }
-        inserter.push_char(';');
-    }
-}
-
-// impl<'a> BuildSQL<'a> for &'a QueryTagToken {
-//     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-//         match self {
-//             QueryTagToken::StringTag(str) | QueryTagToken::StringPayload(str) => {
-//                 inserter.push_char(' ');
-//                 inserter.push_str(str);
-//             }
-//             QueryTagToken::Tag(id) => {
-//                 inserter.push_str(" ?");
-//                 inserter.push_param(id.into());
-//             }
-//             QueryTagToken::Relation(relation) => relation.build_sql(inserter),
-//             QueryTagToken::Payload(payload) => payload.build_sql(inserter),
-//             QueryTagToken::ImplicitAnd | QueryTagToken::ExplicitAnd => inserter.push_str(" AND"),
-//             QueryTagToken::Or => inserter.push_str(" OR"),
-//             QueryTagToken::Not => inserter.push_str(" NOT"),
-//             QueryTagToken::LeftParenthesis => inserter.push_char('('),
-//             QueryTagToken::RightParenthesis => inserter.push_char(')'),
-//         }
-//     }
-// }
 
 #[cfg(test)]
 mod tests {
@@ -542,7 +502,61 @@ mod tests {
     }
 
     #[test]
-    fn test_query_parsing() {
+    fn test_query_implicit_and() {
+        let input = "nonetag1 integertag1=42";
+        let query = Query::parse(input).normalize();
+        let expected = [
+            QueryTagToken::StringTag("nonetag1".to_owned()),
+            QueryTagToken::StringTag("integertag1".to_owned()),
+            QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("42".to_owned()),
+            QueryTagToken::ImplicitAnd,
+        ];
+        assert_eq!(query.tags, expected);
+
+        let query = query.sqlable();
+        let expected = [
+            QueryTagToken::LeftParenthesis,
+            QueryTagToken::StringTag("nonetag1".to_owned()),
+            QueryTagToken::ImplicitAnd,
+            QueryTagToken::StringTag("integertag1".to_owned()),
+            QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("42".to_owned()),
+            QueryTagToken::RightParenthesis,
+        ];
+        assert_eq!(query.tags, expected);
+    }
+
+    #[test]
+    fn test_query_combinations() {
+        let input = "nonetag1 nonetag2 | nonetag7";
+        let query = Query::parse(input).normalize();
+        let expected = [
+            QueryTagToken::StringTag("nonetag1".to_owned()),
+            QueryTagToken::StringTag("nonetag2".to_owned()),
+            QueryTagToken::StringTag("nonetag7".to_owned()),
+            QueryTagToken::Or,
+            QueryTagToken::ImplicitAnd,
+        ];
+        assert_eq!(query.tags, expected);
+
+        let query = query.sqlable();
+        let expected = [
+            QueryTagToken::LeftParenthesis,
+            QueryTagToken::StringTag("nonetag1".to_owned()),
+            QueryTagToken::ImplicitAnd,
+            QueryTagToken::LeftParenthesis,
+            QueryTagToken::StringTag("nonetag2".to_owned()),
+            QueryTagToken::Or,
+            QueryTagToken::StringTag("nonetag7".to_owned()),
+            QueryTagToken::RightParenthesis,
+            QueryTagToken::RightParenthesis,
+        ];
+        assert_eq!(query.tags, expected);
+    }
+
+    #[test]
+    fn test_query_parenthesis() {
         let input = "stringtag1=urgent | (integertag1=42 & integertag2=100)";
         let query = Query::parse(input);
         let expected = [
@@ -561,34 +575,8 @@ mod tests {
             QueryTagToken::RightParenthesis,
         ];
         assert_eq!(query.tags, expected);
-    }
 
-    #[test]
-    fn test_query_normalizing() {
-        let input = "nonetag1 integertag1=42";
-        let query = Query::parse(input).normalize();
-        let expected = [
-            QueryTagToken::StringTag("nonetag1".to_owned()),
-            QueryTagToken::StringTag("integertag1".to_owned()),
-            QueryTagToken::Relation(Relation::Equal),
-            QueryTagToken::StringPayload("42".to_owned()),
-            QueryTagToken::ImplicitAnd,
-        ];
-        assert_eq!(query.tags, expected);
-
-        let input = "nonetag1 nonetag2 | nonetag7";
-        let query = Query::parse(input).normalize();
-        let expected = [
-            QueryTagToken::StringTag("nonetag1".to_owned()),
-            QueryTagToken::StringTag("nonetag2".to_owned()),
-            QueryTagToken::StringTag("nonetag7".to_owned()),
-            QueryTagToken::Or,
-            QueryTagToken::ImplicitAnd,
-        ];
-        assert_eq!(query.tags, expected);
-
-        let input = "stringtag1=urgent | (integertag1=42 & integertag2=100)";
-        let query = Query::parse(input).normalize();
+        let query = query.normalize();
         let expected = [
             QueryTagToken::StringTag("stringtag1".to_owned()),
             QueryTagToken::Relation(Relation::Equal),
@@ -606,34 +594,57 @@ mod tests {
     }
 
     #[test]
-    fn test_query_sqlable() {
-        let input = "nonetag1 integertag1=42";
-        let query = Query::parse(input).normalize().sqlable();
-        let expected = [
-            QueryTagToken::LeftParenthesis,
-            QueryTagToken::StringTag("nonetag1".to_owned()),
-            QueryTagToken::ImplicitAnd,
-            QueryTagToken::StringTag("integertag1".to_owned()),
-            QueryTagToken::Relation(Relation::Equal),
-            QueryTagToken::StringPayload("42".to_owned()),
-            QueryTagToken::RightParenthesis,
-        ];
-        assert_eq!(query.tags, expected);
+    fn test_query_sort() {
+        let mut db = Database::dummy().unwrap();
+        db.load_csv(test_file!("comprehensive_db.csv"))
+            .expect("should work");
 
-        let input = "nonetag1 nonetag2 | nonetag7";
-        let query = Query::parse(input).normalize().sqlable();
+        // sort
+        let query = Query::parse("datetag1")
+            .sort("integertag1")
+            .resolve(&db)
+            .normalize()
+            .sqlable();
+
+        let files: Vec<String> = db
+            .query_raw(&query)
+            .into_iter()
+            .map(|item| item.name)
+            .collect();
+        let expected = ["file4", "file3", "file1", "file2", "file5"];
+        assert_eq!(files, expected);
+
+        // only sort, without query (missing payload -> last)
+        let query = Query::parse("")
+            .sort("integertag1")
+            .resolve(&db)
+            .normalize()
+            .sqlable();
+
+        let files: Vec<String> = db
+            .query_raw(&query)
+            .into_iter()
+            .map(|item| item.name)
+            .collect();
         let expected = [
-            QueryTagToken::LeftParenthesis,
-            QueryTagToken::StringTag("nonetag1".to_owned()),
-            QueryTagToken::ImplicitAnd,
-            QueryTagToken::LeftParenthesis,
-            QueryTagToken::StringTag("nonetag2".to_owned()),
-            QueryTagToken::Or,
-            QueryTagToken::StringTag("nonetag7".to_owned()),
-            QueryTagToken::RightParenthesis,
-            QueryTagToken::RightParenthesis,
+            "file4", "file3", "file1", "file2", "file5", "file6", "file7", "file8",
         ];
-        assert_eq!(query.tags, expected);
+        assert_eq!(files, expected);
+
+        // sort date
+        let query = Query::parse("datetag1")
+            .sort("datetag1")
+            .resolve(&db)
+            .normalize()
+            .sqlable();
+
+        let files: Vec<String> = db
+            .query_raw(&query)
+            .into_iter()
+            .map(|item| item.name)
+            .collect();
+        let expected = ["file4", "file2", "file1", "file3", "file5"];
+        assert_eq!(files, expected);
     }
 
     #[test]
@@ -664,19 +675,18 @@ mod tests {
                 expected.push(filename);
             }
 
-            println!("Check query {}", query);
-
             // dbg: check for raw sql
-            let parsed = Query::parse(query).resolve(&db).normalize().sqlable();
-            let mut binder = SqlStatement::new();
-            parsed.bind(&mut binder);
-            println!("Raw SQL: {}", binder.sql());
+            // println!("Check query {}", query);
+            // let parsed = Query::parse(query).resolve(&db).normalize().sqlable();
+            // let mut binder = SqlStatement::new();
+            // parsed.bind(&mut binder);
+            // println!("Raw SQL: {}", binder.sql());
 
             let files = db.query(query).expect("no error should occur");
             // dbg!(&files);
             // dbg!(&expected);
             let result = files.into_iter().map(|file| file.name);
-            assert!(expected.into_iter().eq(result));
+            assert!(expected.into_iter().eq(result), "error in query {}", query);
         }
     }
 }
