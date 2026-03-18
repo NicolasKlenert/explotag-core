@@ -14,7 +14,7 @@ pub struct Config {}
 
 macro_rules! test_file {
     ($fname:expr) => {
-        &PathBuf::from(concat!(
+        &std::path::PathBuf::from(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/resources/test/",
             $fname

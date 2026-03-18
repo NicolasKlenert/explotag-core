@@ -27,7 +27,6 @@ pub mod traits;
 //     OR names LIKE '%:' || :token
 //     OR names LIKE '%:' || :token || ':%';
 
-use core::panic;
 use std::{
     error::Error,
     path::{Path, PathBuf},
@@ -39,13 +38,17 @@ use explotag_macros::bind;
 use file::{FileHash, FileId, FileModified};
 use parser::ParseError;
 use query::{Query, tag::TagQuery};
-use statement::{BuildSQL, SqlStatement, delcat, join::JoinExt};
+use statement::{BuildSQL, SqlStatement};
 use tag::{Payload, PayloadType, Tag, TagId, date::Date, manager::TagManager, none::NoPayload};
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
-use rusqlite::{Connection, ErrorCode, OptionalExtension, ToSql};
+use rusqlite::{Connection, ErrorCode, OptionalExtension};
 
-use crate::bind::{Bind, Binder};
+use crate::{
+    bind::{Bind, Binder},
+    database::tag::{datetime::DateTime, score::Score, time::Time},
+    error::DBError,
+};
 use crate::{
     database::tag::{integer::Integer, stringcontainer::StringContainer},
     datamanager::FileData,
@@ -63,6 +66,46 @@ fn convert<T: Into<DataError>>(err: T) -> DataError {
 #[derive(Debug)]
 pub struct Database {
     conn: Connection,
+}
+
+pub struct Transaction<'a> {
+    tx: rusqlite::Transaction<'a>,
+}
+
+impl<'a> Transaction<'a> {
+    pub fn commit(self) -> Result<(), DBError> {
+        Ok(self.tx.commit()?)
+    }
+
+    fn create_tag(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError> {
+        let tag_id = self
+            .tx
+            .prepare("INSERT INTO tag (type, display) VALUES (?1, NULL)")
+            .unwrap()
+            .insert((payload_type,))
+            .map_err(|err| TagManagerError::DBError(err.into()))?;
+        let alias_id = self
+            .tx
+            .prepare("INSERT INTO tagalias (tagid, name) VALUES (?1, ?2)")
+            .unwrap()
+            .insert((tag_id, name))
+            .map_err(|err| match err {
+                rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error {
+                        code: ErrorCode::ConstraintViolation,
+                        extended_code: _,
+                    },
+                    _,
+                ) => TagManagerError::TagAlreadyExists(name.to_owned()),
+                err => TagManagerError::DBError(err.into()),
+            })?;
+        self.tx
+            .prepare("UPDATE tag SET display = ?1 WHERE id = ?2")
+            .unwrap()
+            .execute((alias_id, tag_id))
+            .map_err(|err| TagManagerError::DBError(err.into()))?;
+        Ok(tag_id.into())
+    }
 }
 
 impl Database {
@@ -92,10 +135,16 @@ impl Database {
         Ok(db)
     }
 
+    pub fn transaction(&mut self) -> Result<Transaction<'_>, DBError> {
+        Ok(Transaction {
+            tx: self.conn.transaction()?,
+        })
+    }
+
     /**
      * Load data from csv file to the database. This is most useful for intergration tests
      */
-    pub fn load_csv(&self, path: &Path) -> Result<Vec<FileId>, Box<dyn Error>> {
+    pub fn load_csv(&mut self, path: &Path) -> Result<Vec<FileId>, Box<dyn Error>> {
         // save all fileids created
         let mut created = Vec::new();
         // read csv
@@ -115,6 +164,12 @@ impl Database {
                     };
                     let kind = PayloadType::from_str(payload_kind)
                         .map_err(|_| <Box<dyn Error>>::from("Given Payload Type does not exist"))?;
+
+                    // TODO: do not ignore time and datetime anymore?
+                    if kind == PayloadType::Time || kind == PayloadType::DateTime {
+                        continue;
+                    }
+
                     kind.parse(payload_string)
                         .map_err(|_| "Payload could not be parsed")?
                 }
@@ -132,14 +187,12 @@ impl Database {
                 id
             });
             // check if tag exists, if not create
-            let tagid = self
-                .resert_tagname(tagname, payload.discriminant())
-                .map_err(|_| {
-                    // TODO: map error for real
-                    <Box<dyn Error>>::from("Detected Payload Type does not coincide with Tag Type")
-                })?;
-            self.add_tag(fileid, tagid, &payload)
-                .map_err(|_| "Tag could not be added")?;
+            let tagid = self.resert_tagname(tagname, payload.discriminant())?;
+            // .map_err(|err| {
+            //     // TODO: map error for real?
+            //     <Box<dyn Error>>::from(err)
+            // })?;
+            self.add_tag(fileid, tagid, &payload)?;
         }
 
         // let lines = std::io::BufReader::new(File::open(path)?).lines();
@@ -149,7 +202,7 @@ impl Database {
         Ok(created)
     }
 
-    pub fn contains_csv(&self, path: &Path) -> Result<bool, Box<dyn Error>> {
+    pub fn contains_csv(&mut self, path: &Path) -> Result<bool, Box<dyn Error>> {
         // check if all tags and payload exists like in the csv
         let mut reader = csv::Reader::from_path(path)?;
         for record in reader.records() {
@@ -267,87 +320,46 @@ impl Database {
     // }
 
     pub fn create_tag(
-        &self,
+        &mut self,
         name: &str,
         payload_type: PayloadType,
     ) -> Result<TagId, TagManagerError> {
-        self.conn
-            .execute("BEGIN", ())
-            .map_err(|_| TagManagerError::DBError)?;
-        let res = self
-            .create_tag_unsafe(name, payload_type)
-            .inspect_err(|_| {
-                self.conn
-                    .execute("ROLLBACK", ())
-                    .expect("Error in ROLLBACK");
-            })?;
-        self.conn
-            .execute("COMMIT", ())
-            .map_err(|_| TagManagerError::DBError)?;
-        Ok(res)
-    }
-
-    fn create_tag_unsafe(
-        &self,
-        name: &str,
-        payload_type: PayloadType,
-    ) -> Result<TagId, TagManagerError> {
-        let tag_id = self
-            .conn
-            .prepare("INSERT INTO tag (type, display) VALUES (?1, NULL)")
-            .unwrap()
-            .insert((payload_type,))
-            .map_err(|_| TagManagerError::DBError)?;
-        let alias_id = self
-            .conn
-            .prepare("INSERT INTO tagalias (tagid, name) VALUES (?1, ?2)")
-            .unwrap()
-            .insert((tag_id, name))
-            .map_err(|err| match err {
-                rusqlite::Error::SqliteFailure(
-                    rusqlite::ffi::Error {
-                        code: ErrorCode::ConstraintViolation,
-                        extended_code: _,
-                    },
-                    _,
-                ) => TagManagerError::TagAlreadyExists,
-                _ => TagManagerError::DBError,
-            })?;
-        self.conn
-            .prepare("UPDATE tag SET display = ?1 WHERE id = ?2")
-            .unwrap()
-            .execute((alias_id, tag_id))
-            .map_err(|_| TagManagerError::DBError)?;
-        self.conn
-            .execute("COMMIT", ())
-            .map_err(|_| TagManagerError::DBError)?;
-        Ok(tag_id.into())
+        let tx = self.transaction()?;
+        let id = tx.create_tag(name, payload_type)?;
+        tx.commit()?;
+        Ok(id)
     }
 
     pub fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
-        self.conn
-            .prepare("SELECT ta.name FROM tagalias ta JOIN tag t ON ta.id = t.display WHERE t.id = ?1 LIMIT 1")
-            .unwrap()
-            .query_row((id,), |row| row.get("name"))
-            .map_err(|err| {
-                match err {
-                    rusqlite::Error::QueryReturnedNoRows => TagManagerError::TagnameInvalid,
-                    _ => TagManagerError::DBError,
-                }
-            })
+        // THIS DOES NOT WORK
+        todo!("aliasing currently not implemented");
+        // self.conn
+        //     .prepare("SELECT ta.name FROM tagalias ta JOIN tag t ON ta.id = t.display WHERE t.id = ?1 LIMIT 1")
+        //     .unwrap()
+        //     .query_row((id,), |row| row.get("name"))
+        //     .map_err(|err| {
+        //         match err {
+        //             rusqlite::Error::QueryReturnedNoRows => TagManagerError::TagnameInvalid,
+        //             err => TagManagerError::DBError(err.into()),
+        //         }
+        //     })
     }
 
-    pub fn resolve_tagname(&self, tag: &str) -> Result<(TagId, PayloadType), TagManagerError> {
+    pub fn resolve_tagname(&mut self, tag: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         <Self as TagManager>::get(self, tag)
     }
 
     // resolve or insert
-    pub fn resert_tagname(&self, tag: &str, kind: PayloadType) -> Result<TagId, TagManagerError> {
+    pub fn resert_tagname(
+        &mut self,
+        tag: &str,
+        kind: PayloadType,
+    ) -> Result<TagId, TagManagerError> {
         <Self as TagManager>::get_or_create(self, tag, kind)
     }
 
     pub fn add_string_tag(
-        &self,
+        &mut self,
         file: FileId,
         tag: &str,
         payload: &Payload,
@@ -477,18 +489,17 @@ impl Database {
         T: ToSqlInsertionParam,
         &'a T: Bind<SqlStatement<'a>>,
     {
-        // TODO: do this better....
         let mut sql = SqlStatement::new();
-
-        bind!(
-            &mut sql,
-            "INSERT INTO {#T::TABLE} VALUES ({file}, {tag}, {value}) ON CONFLICT (fileid, tagid) DO "
-        );
-
-        if T::infos().len() == 0 {
-            bind!(&mut sql, "NOTHING");
+        if T::infos().is_empty() {
+            bind!(
+                &mut sql,
+                "INSERT INTO {#T::TABLE} VALUES ({file}, {tag}) ON CONFLICT (fileid, tagid) DO NOTHING"
+            );
         } else {
-            bind!(&mut sql, "UPDATE SET ");
+            bind!(
+                &mut sql,
+                "INSERT INTO {#T::TABLE} VALUES ({file}, {tag}, {value}) ON CONFLICT (fileid, tagid) DO UPDATE SET "
+            );
         }
 
         let mut first = true;
@@ -501,7 +512,8 @@ impl Database {
         }
         bind!(&mut sql, ";");
 
-        todo!("sql must be executed");
+        sql.execute(&self.conn)
+            .map_err(|err| TagManagerError::DBError(err.into()))?;
 
         // let vars = Self::repeat_vars(value.size() + 2);
         // //ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid
@@ -553,14 +565,14 @@ impl Database {
     /**
      * Return all files queried.
      */
-    pub fn query(&self, query: &str) -> Result<Vec<FileId>, ParseError> {
+    pub fn query(&self, query: &str) -> Result<Vec<FileData>, ParseError> {
         let query = Query::parse(query).resolve(self).normalize().sqlable();
         Ok(self.query_raw(&query))
     }
 
-    pub fn query_raw<'a, Q: BuildSQL<'a>>(&self, query: Q) -> Vec<FileId> {
+    pub fn query_raw<'a, Q: Bind<SqlStatement<'a>>>(&self, query: Q) -> Vec<FileData> {
         let mut creator = SqlStatement::new();
-        query.build_sql(&mut creator);
+        creator.bind(query);
         let mut stmt = creator
             .stmt(&self.conn)
             .expect("Query does not produce a valid SQL String");
@@ -569,9 +581,22 @@ impl Database {
             .expect("Query can not be executed succesfully");
         let mut result = Vec::new();
         while let Some(row) = rows.next().expect("Error getting next row") {
-            result.push(row.get("fileid").expect("invalid column name"));
+            result.push(FileData::new(
+                row.get("id").unwrap(),
+                row.get("name").unwrap(),
+                row.get::<&str, String>("path").unwrap().into(),
+            ));
         }
         result
+    }
+
+    /// just for testing purpose!
+    pub fn raw_sql(&self, sql: &str) {
+        let mut stmt = self.conn.prepare(sql).expect("error in sql");
+        let mut rows = stmt.query([]).expect("error when binding");
+        while let Ok(Some(row)) = rows.next() {
+            println!("{:?}", row);
+        }
     }
 
     // /**
@@ -666,14 +691,6 @@ impl Database {
         // tags.extend(results);
     }
 
-    #[deprecated]
-    fn repeat_vars(count: usize) -> String {
-        assert_ne!(count, 0);
-        let mut s = "?,".repeat(count);
-        s.pop();
-        s
-    }
-
     pub fn get_fileid(&self, filehash: FileHash) -> Option<FileId> {
         self.conn
             .prepare("SELECT id FROM file WHERE hash=?1")
@@ -717,11 +734,11 @@ impl Database {
         path: impl AsRef<str>,
     ) -> Result<FileId, DataError> {
         self.conn
-            .prepare("INSERT INTO file (name, hash, path) VALUES (?1, ?2)")
+            .prepare("INSERT INTO file (name, hash, path) VALUES (?1, ?2, ?3)")
             .unwrap()
             .insert((filename.as_ref(), filehash, path.as_ref()))
             .map(|val| val.into())
-            .map_err(|_| DataError::DBError)
+            .map_err(|err| DataError::DBError(err.into()))
     }
 
     pub fn insert_file(
@@ -734,7 +751,7 @@ impl Database {
     ) -> Result<FileId, DataError> {
         self.conn
             .execute("BEGIN", ())
-            .map_err(|_| DataError::DBError)?;
+            .map_err(|err| DataError::DBError(err.into()))?;
         let res = self
             .insert_file_unsafe(filename, filehash, db_path, ext_path, modified)
             .inspect_err(|_| {
@@ -744,7 +761,7 @@ impl Database {
             })?;
         self.conn
             .execute("COMMIT", ())
-            .map_err(|_| DataError::DBError)?;
+            .map_err(|err| DataError::DBError(err.into()))?;
         Ok(res)
     }
 
@@ -773,7 +790,7 @@ impl Database {
             .unwrap()
             .execute((id, path.as_ref(), modified))
             .map(|_| ())
-            .map_err(|_| DataError::DBError)
+            .map_err(|err| DataError::DBError(err.into()))
     }
 
     pub fn get_filehash(&self, id: FileId) -> Result<FileHash, DataError> {
@@ -783,7 +800,7 @@ impl Database {
             .query_row((id,), |row| row.get("hash"))
             .map_err(|err| match err {
                 rusqlite::Error::QueryReturnedNoRows => DataError::FileIdInvalid,
-                _ => DataError::DBError,
+                err => DataError::DBError(err.into()),
             })
     }
 
@@ -792,11 +809,11 @@ impl Database {
             .prepare("SELECT path FROM filepath WHERE fileid=?1")
             .unwrap()
             .query_map((id,), |row| row.get::<_, String>(0))
-            .map_err(|_| DataError::DBError)?
+            .map_err(|err| DataError::DBError(err.into()))?
             .map(|res| match res {
                 // PathBuf from string is infallible
                 Ok(s) => Ok(PathBuf::from_str(&s).unwrap()),
-                Err(_) => Err(DataError::DBError),
+                Err(err) => Err(DataError::DBError(err.into())),
             })
             .collect()
     }
@@ -880,9 +897,12 @@ impl Database {
 
         // Create tables for each data type
         self.create_table::<NoPayload>()?;
-        self.create_table::<Date>()?;
         self.create_table::<Integer>()?;
+        self.create_table::<Score>()?;
         self.create_table::<StringContainer>()?;
+        self.create_table::<Date>()?;
+        self.create_table::<Time>()?;
+        self.create_table::<DateTime>()?;
 
         Ok(())
     }
@@ -944,20 +964,21 @@ impl TagManager for Database {
             .map_err(|err|{
                 match err {
                     rusqlite::Error::QueryReturnedNoRows => TagManagerError::TagnameInvalid,
-                    _ => TagManagerError::DBError,
+                    err => TagManagerError::DBError(err.into()),
                 }
             })
     }
-    fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
-        self.get_name(id)
+    fn get_name(&mut self, id: TagId) -> Result<String, TagManagerError> {
+        todo!("self.get_name makes no sense....")
+        // self.get_name(id)
     }
-    fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError> {
+    fn create(&mut self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError> {
         self.create_tag(name, payload_type)
     }
-    fn delete(&self, id: TagId) -> Result<(), TagManagerError> {
+    fn delete(&mut self, id: TagId) -> Result<(), TagManagerError> {
         todo!()
     }
-    fn alias(&self, id: TagId, name: &str) -> Result<(), TagManagerError> {
+    fn alias(&mut self, id: TagId, name: &str) -> Result<(), TagManagerError> {
         todo!()
     }
 }
@@ -1063,7 +1084,10 @@ impl TagManager for Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::tag::manager::tests::test_tag_manager;
+    use crate::database::tag::manager::tests::{
+        test_tag_manager_create, test_tag_manager_get, test_tag_manager_get_name,
+        test_tag_manager_get_or_create,
+    };
     use crate::test_file;
 
     #[test]
@@ -1100,7 +1124,7 @@ mod tests {
 
     #[test]
     fn database_load_and_check_csv() {
-        let db = Database::dummy().unwrap();
+        let mut db = Database::dummy().unwrap();
         db.load_csv(test_file!("db.csv"))
             .expect("loading db.csv should work");
         assert!(
@@ -1111,7 +1135,7 @@ mod tests {
 
     #[test]
     fn database_add_tag() {
-        let db = Database::dummy().unwrap();
+        let mut db = Database::dummy().unwrap();
         let file1 = db
             .insert_fileid("file1", FileHash::from_raw("file1".as_bytes()), "file1")
             .expect("test");
@@ -1133,7 +1157,7 @@ mod tests {
 
     #[test]
     fn database_get_tags() {
-        let db = Database::dummy().unwrap();
+        let mut db = Database::dummy().unwrap();
         let file1 = db
             .insert_fileid("file1", FileHash::from_raw("file1".as_bytes()), "file1")
             .expect("test");
@@ -1160,14 +1184,14 @@ mod tests {
 
     #[test]
     fn database_simple_query() {
-        let db = Database::dummy().unwrap();
+        let mut db = Database::dummy().unwrap();
         let created = db
             .load_csv(test_file!("db.csv"))
             .expect("loading db.csv should work");
         let input = "nonetag1 nonetag2";
         let result = db.query(input).expect("No query error");
         assert_eq!(result.len(), 1);
-        assert!(created.contains(&result[0]));
+        assert!(created.contains(&result[0].id));
     }
 
     #[test]
@@ -1178,7 +1202,7 @@ mod tests {
         // if not and hashes are different --> add it to the database
         // if not and hashes are the same --> error!
         // --> we want to differentiate between sql commands and the database of the app as a whole. Such, we want a SQLDatabase object (which implements tagmanager etc.)
-        let db = Database::dummy().unwrap();
+        let mut db = Database::dummy().unwrap();
         let created = db
             .load_csv(test_file!("db.csv"))
             .expect("loading db.csv should work");
@@ -1210,9 +1234,27 @@ mod tests {
     }
 
     #[test]
-    fn test_database_as_tagmanager() {
-        let db = Database::dummy().unwrap();
-        test_tag_manager(&db);
+    fn test_database_create_tag() {
+        let mut db = Database::dummy().unwrap();
+        test_tag_manager_create(&mut db);
+    }
+
+    #[test]
+    fn test_database_get_tag() {
+        let mut db = Database::dummy().unwrap();
+        test_tag_manager_get(&mut db);
+    }
+
+    #[test]
+    fn test_database_get_or_create_tag() {
+        let mut db = Database::dummy().unwrap();
+        test_tag_manager_get_or_create(&mut db);
+    }
+
+    #[test]
+    fn test_database_get_name_tag() {
+        let mut db = Database::dummy().unwrap();
+        test_tag_manager_get_name(&mut db);
     }
 
     #[test]

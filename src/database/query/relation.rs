@@ -1,4 +1,6 @@
-use super::super::{statement::SqlStatement, BuildSQL};
+use std::fmt::Display;
+
+use super::super::{BuildSQL, statement::SqlStatement};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Relation {
@@ -32,11 +34,22 @@ impl Relation {
     }
 
     pub fn negate_if(self, negation: bool) -> Self {
-        if negation {
-            self.negate()
-        } else {
-            self
-        }
+        if negation { self.negate() } else { self }
+    }
+}
+
+impl Display for Relation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Relation::Equal => "=",
+            Relation::NotEqual => "<>",
+            Relation::Less => "<",
+            Relation::GreaterOrEqual => ">=",
+            Relation::LessOrEqual => "<=",
+            Relation::Greater => ">",
+            Relation::Is => "IS",
+            Relation::IsNot => "IS NOT",
+        })
     }
 }
 

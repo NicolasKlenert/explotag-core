@@ -1,0 +1,101 @@
+query,expected_files
+# Basic existence tests
+nonetag1,file1
+nonetag7,file6
+nonetag8,file7
+nonetag9,file8
+
+# Integer payload tests
+integertag1=42,file1
+integertag1>50,file3,file4
+integertag1>=50,file3,file4
+integertag1<50,file1,file2,file5
+integertag1<=50,file1,file2,file5
+integertag1!=42,file2,file3,file4,file5
+
+# Score payload tests
+scoretag1=1500.0,file1
+scoretag1>1500.0,file3,file5
+scoretag1>=1500.0,file1,file3,file5
+scoretag1<1500.0,file2,file4
+scoretag1<=1500.0,file1,file2,file4
+
+# String payload tests
+stringtag1=important,file1
+stringtag2=work,file1
+stringtag1=personal,file2
+stringtag1=urgent,file3
+stringtag1=archive,file4
+stringtag1=review,file5
+
+# Date payload tests
+datetag1=2024-01-01,file1
+datetag1>2024-01-01,file2,file4
+datetag1>=2024-01-01,file1,file2,file4
+datetag1<2024-01-01,file3,file5
+datetag1<=2024-01-01,file1,file3,file5
+
+# Time payload tests
+# timetag1=14:30:00,file1
+# timetag1>14:30:00,file2,file4
+# timetag1>=14:30:00,file1,file2,file4
+# timetag1<14:30:00,file3,file5
+# timetag1<=14:30:00,file1,file3,file5
+
+# DateTime payload tests
+# datetimetag1=2024-01-01T14:30:00,file1
+# datetimetag1>2024-01-01T14:30:00,file2,file4
+# datetimetag1>=2024-01-01T14:30:00,file1,file2,file4
+# datetimetag1<2024-01-01T14:30:00,file3,file5
+# datetimetag1<=2024-01-01T14:30:00,file1,file3,file5
+
+# Boolean AND tests (implicit)
+nonetag1 integertag1=42,file1
+nonetag1 scoretag1=1500.0,file1
+stringtag1=important datetag1=2024-01-01,file1
+integertag1>50 scoretag1>1500.0,file3
+
+# Boolean AND tests (explicit)
+nonetag1 & integertag1=42,file1
+nonetag1 & scoretag1=1500.0,file1
+stringtag1=important & datetag1=2024-01-01,file1
+integertag1>50 & scoretag1>1500.0,file3
+
+# Boolean OR tests
+nonetag1 | nonetag7,file1,file6
+integertag1=42 | integertag1=150,file1,file4
+scoretag1=1500.0 | scoretag1=1800.0,file1,file3
+stringtag1=important | stringtag1=review,file1,file5
+
+# Complex boolean combinations
+nonetag1 nonetag2 | nonetag7,file1
+integertag1>100 & scoretag1<1600.0,file4
+stringtag1=urgent | (integertag1=42 & integertag2=100),file1,file3
+
+# Negation tests
+!nonetag1,file2,file3,file4,file5,file6,file7,file8
+!integertag1,file6,file7,file8
+!scoretag1,file6,file7,file8
+!stringtag1,file6,file7,file8
+!datetag1,file6,file7,file8
+
+# Mixed payload type tests
+integertag1=42 scoretag1=1500.0 stringtag1=important,file1
+integertag1>100 scoretag1<1600.0 stringtag1=archive,file4
+# datetag1=2024-01-01 timetag1=14:30:00 datetimetag1=2024-01-01T14:30:00,file1
+
+# Edge case tests
+integertag1=0,#(no files)
+scoretag1=9999.0,#(no files)
+stringtag1=nonexistent,#(no files)
+datetag1=2026-01-01,#(no files)
+# timetag1=25:00:00,#(no files - invalid time)
+# datetimetag1=2026-01-01T25:00:00,#(no files - invalid datetime)
+
+# Range tests
+integertag1>=25 integertag1<=150,file1,file2,file3,file4
+scoretag1>=1400.0 scoretag1<=1800.0,file1,file2,file3
+datetag1>=2023-01-01 datetag1<=2025-01-01,file1,file2,file3
+
+# Multiple conditions on same tag
+integertag1=42 integertag1=100,#(no files - impossible)

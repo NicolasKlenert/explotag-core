@@ -45,7 +45,7 @@ impl<'a> BuildSQL<'a> for &'a TagConditionQuery {
         if self.payload.is_empty() {
             inserter.push_char(')');
         } else {
-            delcat!(inserter; " AND ", self.payload.columns(), &self.relation, &self.payload, ")");
+            delcat!(inserter; " AND ", "self.payload.columns()", &self.relation, &self.payload, ")");
         }
     }
 }

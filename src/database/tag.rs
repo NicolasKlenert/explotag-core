@@ -15,8 +15,11 @@ use score::Score;
 use time::Time;
 
 use crate::{
-    bind::Bind,
-    database::tag::{integer::Integer, stringcontainer::StringContainer},
+    bind::{Bind, Binder},
+    database::{
+        column::Names,
+        tag::{integer::Integer, stringcontainer::StringContainer},
+    },
 };
 
 use super::statement::SqlStatement;
@@ -169,7 +172,6 @@ pub enum PayloadType {
     Date,
     Time,
     DateTime,
-    Creator,
 }
 
 impl From<NoPayload> for Payload {
@@ -201,7 +203,6 @@ impl FromStr for PayloadType {
             "date" => PayloadType::Date,
             "time" => PayloadType::Time,
             "datetime" => PayloadType::DateTime,
-            "creator" => PayloadType::Creator,
             _ => return Err(()),
         })
     }
@@ -217,7 +218,6 @@ impl Display for PayloadType {
             PayloadType::Date => "date",
             PayloadType::Time => "time",
             PayloadType::DateTime => "datetime",
-            PayloadType::Creator => "creator",
         })
     }
 }
@@ -232,7 +232,6 @@ impl PayloadType {
             PayloadType::Date => "date",
             PayloadType::Time => "time",
             PayloadType::DateTime => "datetime",
-            PayloadType::Creator => "creator",
         }
     }
 
@@ -276,11 +275,20 @@ impl PayloadType {
         }
     }
 
-    pub fn columns(&self) -> PayloadTypeColumns {
-        PayloadTypeColumns(*self)
+    pub fn columns(&self) -> Names {
+        match self {
+            PayloadType::None => NoPayload::names(),
+            PayloadType::Integer => Integer::names(),
+            PayloadType::Score => Score::names(),
+            PayloadType::String => StringContainer::names(),
+            PayloadType::Date => Date::names(),
+            PayloadType::Time => Time::names(),
+            PayloadType::DateTime => DateTime::names(),
+        }
     }
 
     // TODO: we might not need the extra question about blob.is_empty
+    #[deprecated]
     pub fn with_raw(&self, blob: &[u8]) -> Result<Payload, TagError> {
         match self {
             PayloadType::None => {
@@ -292,26 +300,24 @@ impl PayloadType {
             }
             PayloadType::Score => Ok(Payload::Score(Score::from_raw(blob)?)),
             PayloadType::Date => Ok(Payload::Date(Date::from_raw(blob)?)),
-            PayloadType::Time => Ok(Payload::Time(Time::from_raw(blob)?)),
-            PayloadType::DateTime => Ok(Payload::DateTime(DateTime::from_raw(blob)?)),
             _ => todo!(),
         }
     }
 }
 
-pub struct PayloadTypeColumns(PayloadType);
+// pub struct PayloadTypeColumns(PayloadType);
 
-impl<'a> BuildSQL<'a> for PayloadTypeColumns {
-    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        inserter.push_char('(');
-        match self.0 {
-            PayloadType::None => NoPayload::names().join(", ").build_sql(inserter),
-            PayloadType::Date => Date::names().join(", ").build_sql(inserter),
-            _ => todo!(),
-        }
-        inserter.push_char(')');
-    }
-}
+// impl<'a> BuildSQL<'a> for PayloadTypeColumns {
+//     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+//         inserter.push_char('(');
+//         match self.0 {
+//             PayloadType::None => NoPayload::names().join(", ").build_sql(inserter),
+//             PayloadType::Date => Date::names().join(", ").build_sql(inserter),
+//             _ => todo!(),
+//         }
+//         inserter.push_char(')');
+//     }
+// }
 
 impl Payload {
     // DERIVE: could be implemented by strum::EnumDiscriminant (for example)
@@ -335,10 +341,22 @@ impl Payload {
         self.discriminant() == PayloadType::None
     }
 
-    pub fn columns(&self) -> PayloadTypeColumns {
+    pub fn columns(&self) -> Names {
         self.discriminant().columns()
     }
 
+    fn permissive_comparison(&self) -> bool {
+        self.discriminant().permissive_comparison()
+    }
+
+    // TODO: implement Bind<SqlStatement> for Payload!
+
+    //     fn infos(&self) -> impl ExactSizeIterator<Item = SqlColumnInformation>;
+    //     fn names(&self) -> impl Display;
+    //     fn params(&self) -> impl ExactSizeIterator<Item = ToSqlOutput>;
+    //     // fn create(??) -> Option<Self> (Convert from ValueRef or so (SQL Row) to this data type)
+
+    #[deprecated]
     pub fn from_blob(payload_type: PayloadType, blob: &[u8]) -> Result<Self, TagError> {
         payload_type.with_raw(blob)
     }
@@ -352,19 +370,69 @@ impl Payload {
     // }
 }
 
+impl<B: Binder> Bind<B> for Payload
+where
+    Integer: Bind<B>,
+    Score: Bind<B>,
+    StringContainer: Bind<B>,
+    Date: Bind<B>,
+    Time: Bind<B>,
+    DateTime: Bind<B>,
+{
+    fn bind(self, binder: &mut B)
+    where
+        Self: Sized,
+    {
+        match self {
+            Payload::None(_) => { /* no op */ }
+            Payload::Integer(integer) => integer.bind(binder),
+            Payload::Score(score) => score.bind(binder),
+            Payload::String(string) => string.bind(binder),
+            Payload::Date(date) => date.bind(binder),
+            Payload::Time(time) => time.bind(binder),
+            Payload::DateTime(date_time) => date_time.bind(binder),
+        }
+    }
+}
+
+impl<'a, B: Binder> Bind<B> for &'a Payload
+where
+    &'a Integer: Bind<B>,
+    &'a Score: Bind<B>,
+    &'a StringContainer: Bind<B>,
+    &'a Date: Bind<B>,
+    &'a Time: Bind<B>,
+    &'a DateTime: Bind<B>,
+{
+    fn bind(self, binder: &mut B)
+    where
+        Self: Sized,
+    {
+        match self {
+            Payload::None(_) => { /* no op */ }
+            Payload::Integer(integer) => integer.bind(binder),
+            Payload::Score(score) => score.bind(binder),
+            Payload::String(string) => string.bind(binder),
+            Payload::Date(date) => date.bind(binder),
+            Payload::Time(time) => time.bind(binder),
+            Payload::DateTime(date_time) => date_time.bind(binder),
+        }
+    }
+}
+
 impl<'a> BuildSQL<'a> for &'a Payload {
     // TODO: momentarily ALL columns are checked against the payload! --> only use the same columns the payload is using!
     // TODO: for that to work, there must be a parsing option from string to a specific payload
     // TODO: -> take the columnset of a successful parse and use it here!
     // TODO: maybe none is "well behaved" and we can always compare ALL columns!
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        inserter.push_char('(');
-        match self {
-            Payload::None(nopayload) => NoPayload::params(nopayload).join(", ").build_sql(inserter),
-            Payload::Date(date) => Date::params(date).join(", ").build_sql(inserter),
-            _ => todo!(),
-        }
-        inserter.push_char(')');
+        // inserter.push_char('(');
+        // match self {
+        //     Payload::None(nopayload) => NoPayload::params(nopayload).join(", ").build_sql(inserter),
+        //     Payload::Date(date) => Date::params(date).join(", ").build_sql(inserter),
+        //     _ => todo!(),
+        // }
+        // inserter.push_char(')');
     }
 }
 
@@ -386,16 +454,18 @@ impl TryFrom<u8> for PayloadType {
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
             x if x == PayloadType::None as u8 => Ok(PayloadType::None),
+            x if x == PayloadType::Integer as u8 => Ok(PayloadType::Integer),
             x if x == PayloadType::Score as u8 => Ok(PayloadType::Score),
+            x if x == PayloadType::String as u8 => Ok(PayloadType::String),
             x if x == PayloadType::Date as u8 => Ok(PayloadType::Date),
             x if x == PayloadType::Time as u8 => Ok(PayloadType::Time),
             x if x == PayloadType::DateTime as u8 => Ok(PayloadType::DateTime),
-            x if x == PayloadType::Creator as u8 => Ok(PayloadType::Creator),
             _ => Err(()),
         }
     }
 }
 
+// TODO: instead of FromSql we would prefer a custom trait (like Bind) to decode the value(?)
 impl FromSql for PayloadType {
     fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
         let value = u8::column_result(value)?;
@@ -445,6 +515,15 @@ impl From<i64> for TagId {
 }
 
 impl<'a> Bind<SqlStatement<'a>> for TagId {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        self.id.bind(binder)
+    }
+}
+
+impl<'a> Bind<SqlStatement<'a>> for &'a TagId {
     fn bind(self, binder: &mut SqlStatement<'a>)
     where
         Self: Sized,

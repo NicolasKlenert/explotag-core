@@ -6,6 +6,10 @@ pub trait Bind<B: Binder + ?Sized> {
         Self: Sized;
 }
 
+/// Binder trait to use with the bind! macro.
+/// A usual implementation implements the necessary function write_str
+/// and all basic types for the binder implement Bind (often with the help of a bind_scalar function in binder).
+/// Then, all composites of these types can derive Bind.
 pub trait Binder {
     /// Write raw text into the binder (SQL fragment, etc.)
     ///
@@ -42,18 +46,21 @@ pub trait Binder {
 
     /// Bind a value to the binder (all User Input should be binded!)
     ///
-    /// The default implemetation adds a placeholder for each binding value.
+    /// Do not overwrite this method. The Bind traits assumes this function to not be changed.
     fn bind<T>(&mut self, value: T)
     where
         T: Bind<Self>,
     {
-        self.placeholder();
         value.bind(self);
     }
 
     /// API is used for binding. The placeholder (if there exists one) is added to the string for binding a value.
-    fn placeholder(&mut self) {
+    /// cnt parameter is the number of placeholder one should insert.
+    fn placeholder(&mut self, cnt: usize) {
         self.write_str("?");
+        for _ in 1..cnt {
+            self.write_str(", ?");
+        }
     }
 
     // Instead of  more API, each implementation can be "smarter" -> binding multiple one after another creates the seperators.

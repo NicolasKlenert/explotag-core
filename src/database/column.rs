@@ -203,6 +203,10 @@ impl Names {
     pub fn new(info: &'static [SqlColumnInformation]) -> Self {
         Self { info }
     }
+
+    pub fn size(&self) -> usize {
+        self.info.len()
+    }
 }
 
 impl Display for Names {
@@ -237,7 +241,7 @@ where
      */
     const PERMISSIVE_COMPARISON: bool = false;
 
-    /// Return the column information as slice?
+    /// Return the column information as slice
     fn infos() -> &'static [SqlColumnInformation];
 
     fn names() -> Names {

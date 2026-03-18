@@ -1,7 +1,9 @@
-use crate::database::column::ToSqlInsertionParam;
+use crate::bind::Bind;
+use crate::bind::Binder;
+use crate::database::parser::Span;
 use crate::database::statement::delcat;
+use crate::database::tag::PayloadType;
 use crate::database::tag::manager::TagManager;
-use crate::database::tag::none::NoPayload;
 
 use super::statement::SqlStatement;
 use super::{
@@ -10,6 +12,7 @@ use super::{
     tag::Payload,
     tag::TagId,
 };
+use explotag_macros::bind;
 use relation::Relation;
 use rusqlite::ToSql;
 
@@ -42,7 +45,7 @@ pub struct Query {
 pub enum QueryTagToken {
     StringTag(String),
     StringPayload(String),
-    Tag(TagId),
+    Tag((TagId, PayloadType)),
     Relation(Relation),
     Payload(Payload),
     Not,
@@ -55,14 +58,15 @@ pub enum QueryTagToken {
 
 impl QueryTagToken {
     /**
-     * Returns precedence of operator or 0 if not applicable
+     * Returns precedence of operator or 0 if not applicable.
+     * The higher the precedence the "stronger" the bonding effect of the operator
      */
     pub fn precedence(&self) -> u8 {
         match self {
-            QueryTagToken::Not => 1,
-            QueryTagToken::ExplicitAnd => 2,
-            QueryTagToken::Or => 3,
-            QueryTagToken::ImplicitAnd => 4,
+            QueryTagToken::Not => 4,
+            QueryTagToken::ExplicitAnd => 3,
+            QueryTagToken::Or => 2,
+            QueryTagToken::ImplicitAnd => 1,
             _ => 0,
         }
     }
@@ -119,26 +123,44 @@ impl Query {
         T: TagManager,
     {
         // Simple Mapping is not possible as we need to interact with StringTag and StringPayload at the same time
-        // Such we need to find "windows" and replace the whole window.
-        // OR BETTER: we remove all QueryTagTokens which are misbehaving in any way
-        // (go through errors and remove all invalid QueryTagTokens!)
 
-        // let mut last_resolve = Vec::new();
-        // for token in &mut self.tags {
-        //     match token {
-        //         QueryTagToken::StringTag(s) => {
-        //             // TODO: STUFF
-        //             *token = QueryTagToken::Tag(id);
-        //         }
-        //         QueryTagToken::StringPayload(s) => {
-        //             // TODO: STUFF
-        //             *token = QueryTagToken::Tag(id)
-        //         }
-        //         op => { /* noop */ }
-        //     }
-        // }
+        let mut last_resolve = None;
+        for token in &mut self.tags {
+            match token {
+                QueryTagToken::StringTag(s) => {
+                    let Ok((id, kind)) = tm.get(s) else {
+                        // TODO: convert TagManager error to ParseError
+                        self.errors.push(ParseError::critical(
+                            Span::new(0, 0),
+                            "tag name does not exist".to_owned(),
+                        ));
+                        continue;
+                    };
+                    *token = QueryTagToken::Tag((id, kind));
+                    last_resolve = Some(kind);
+                }
+                QueryTagToken::StringPayload(s) => {
+                    let Some(kind) = last_resolve else {
+                        self.errors.push(ParseError::critical(
+                            Span::new(0, 0),
+                            "no tag given before payload".to_owned(),
+                        ));
+                        continue;
+                    };
+                    let Ok(payload) = kind.parse(s) else {
+                        // TODO: make parsing error dependent on payload string
+                        self.errors.push(ParseError::critical(
+                            Span::new(0, 0),
+                            "payload could not be parsed".to_owned(),
+                        ));
+                        continue;
+                    };
+                    *token = QueryTagToken::Payload(payload);
+                }
+                _ => { /* noop */ }
+            }
+        }
         // go through all query tokens and change identifiers with tm
-        // BUT: QueryTagToken::Tag has a list of ids not only one id --> string queries can result in multiple
         self
     }
 
@@ -149,6 +171,7 @@ impl Query {
      * Returns: A Query in RPN (Reverse Polish Notatin) and thus does not contain any Parenthesis
      */
     pub fn normalize(self) -> Self {
+        // TODO: parenthesis do not work properly...
         let mut stack = Vec::<QueryTagToken>::new();
         let mut result = Vec::with_capacity(self.tags.len());
         for token in self.tags {
@@ -159,13 +182,13 @@ impl Query {
                 | QueryTagToken::ImplicitAnd) => {
                     while stack
                         .last()
-                        .is_some_and(|op2| op.precedence() >= op2.precedence())
+                        .is_some_and(|op2| op.precedence() <= op2.precedence())
                     {
                         result.push(stack.pop().unwrap());
                     }
                     stack.push(op.clone());
                 }
-                op @ QueryTagToken::LeftParenthesis => stack.push(op.clone()),
+                QueryTagToken::LeftParenthesis => stack.push(QueryTagToken::LeftParenthesis),
                 QueryTagToken::RightParenthesis => {
                     while stack
                         .last()
@@ -174,7 +197,7 @@ impl Query {
                         result.push(stack.pop().unwrap());
                     }
                     if stack.pop().is_none() {
-                        todo!();
+                        todo!("error is bracket was not opened");
                         // self.errors.push();
                     }
                 }
@@ -183,7 +206,7 @@ impl Query {
         }
         while let Some(token) = stack.pop() {
             match token {
-                QueryTagToken::LeftParenthesis | QueryTagToken::RightParenthesis => todo!(), // self.errors.push();
+                QueryTagToken::LeftParenthesis => todo!("error as bracket was not closed"), // self.errors.push();
                 op => result.push(op),
             }
         }
@@ -195,7 +218,7 @@ impl Query {
         }
     }
 
-    /** Input: MUST be normalized!
+    /** Input: MUST be in normalized order!
      *
      * Normalized form does not have any parenthesis. To create sql with the normalized form, we use the inverse of shunting yard algorithm.
      * That is, we put numbers onto the stack and if an operator comes, we pop the last numbers from the stack and surround them with parenthesis.
@@ -205,10 +228,12 @@ impl Query {
     pub fn sqlable(mut self) -> Self {
         let mut stack = Vec::<QueryTagToken>::new();
         let mut buffer = Vec::with_capacity(self.tags.len());
+        // we need to reverse order to be able to use the same memory (no new allocations, just moves)
+        self.tags.reverse();
         while let Some(token) = self.tags.pop() {
             match token {
-                QueryTagToken::Tag(condition) => {
-                    stack.push(QueryTagToken::Tag(condition));
+                QueryTagToken::Tag(_) | QueryTagToken::StringTag(_) => {
+                    stack.push(token);
                     Self::move_tag_condition(&mut self.tags, &mut stack);
                 }
                 op @ (QueryTagToken::Not
@@ -217,7 +242,7 @@ impl Query {
                 | QueryTagToken::ImplicitAnd) => {
                     // copy n values to buffer
                     for _ in 0..op.arity() {
-                        Self::move_expression_unit(&mut stack, &mut buffer);
+                        Self::move_expression_unit_reverse(&mut stack, &mut buffer);
                     }
                     // construct new unit expression
                     stack.push(QueryTagToken::LeftParenthesis);
@@ -228,7 +253,7 @@ impl Query {
                     Self::move_expression_unit(&mut buffer, &mut stack);
                     stack.push(QueryTagToken::RightParenthesis);
                 }
-                _ => panic!("Tokens in wrong places!"),
+                op => panic!("Token {:?} found", op),
             }
         }
         Self {
@@ -245,17 +270,57 @@ impl Query {
             .is_some_and(|rel| matches!(rel, QueryTagToken::Relation(_)))
         {
             to.push(from.pop().unwrap());
+            to.push(
+                from.pop()
+                    .expect("No condition after relation [move_expression_unit]"),
+            );
+            // swap tag and payload so they are in the correct order
+            // let len = to.len();
+            // to.swap(len - 3, len - 1);
         }
-        to.push(
-            from.pop()
-                .expect("No condition after relation [move_expression_unit]"),
-        );
     }
 
     fn move_expression_unit(from: &mut Vec<QueryTagToken>, to: &mut Vec<QueryTagToken>) {
         let elem = from.pop().expect("Operator should not be first");
-        if let QueryTagToken::Tag(_) = elem {
+        if matches!(elem, QueryTagToken::Tag(_) | QueryTagToken::StringTag(_)) {
             to.push(elem);
+            Self::move_tag_condition(from, to);
+        } else if let QueryTagToken::LeftParenthesis = elem {
+            let mut level = 1;
+            to.push(elem);
+            loop {
+                let elem = from.pop().expect("No closing parenthesis!");
+                match elem {
+                    QueryTagToken::LeftParenthesis => {
+                        level += 1;
+                        to.push(QueryTagToken::LeftParenthesis);
+                    }
+                    QueryTagToken::RightParenthesis => {
+                        level -= 1;
+                        to.push(QueryTagToken::RightParenthesis);
+                        if level == 0 {
+                            break;
+                        }
+                    }
+                    op => to.push(op),
+                }
+            }
+        } else {
+            //TODO: check if unreachable?!
+            panic!("This should not happen!")
+        }
+    }
+
+    fn move_expression_unit_reverse(from: &mut Vec<QueryTagToken>, to: &mut Vec<QueryTagToken>) {
+        let elem = from.pop().expect("Operator should not be first");
+        if matches!(elem, QueryTagToken::Tag(_) | QueryTagToken::StringTag(_)) {
+            to.push(elem);
+        } else if matches!(
+            elem,
+            QueryTagToken::Payload(_) | QueryTagToken::StringPayload(_)
+        ) {
+            to.push(elem);
+            // TODO: relation and tag MUST exist
             Self::move_tag_condition(from, to);
         } else if let QueryTagToken::RightParenthesis = elem {
             let mut level = 1;
@@ -278,14 +343,77 @@ impl Query {
                 }
             }
         } else {
+            // Check if unreachable?
             panic!("This should not happen!")
         }
     }
 }
 
+impl<'a> Bind<SqlStatement<'a>> for &'a Query {
+    fn bind(self, binder: &mut SqlStatement<'a>)
+    where
+        Self: Sized,
+    {
+        bind!(binder, "SELECT id, name, path");
+        // TODO: sort
+        // inserter.push(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload",
+        bind!(binder, " FROM file t1");
+        if !self.tags.is_empty() {
+            bind!(binder, " WHERE");
+        }
+        let mut index = 0;
+        while index < self.tags.len() {
+            match &self.tags[index] {
+                QueryTagToken::StringTag(_) | QueryTagToken::StringPayload(_) => {
+                    panic!("string tag or payload string still there");
+                }
+                QueryTagToken::Tag((id, kind)) => {
+                    bind!(
+                        binder,
+                        " EXISTS (SELECT 1 FROM {#kind.tablename()} t2 WHERE t2.fileid = t1.id AND t2.tagid = {id}"
+                    );
+                    // we need to check if there is relation and payload
+                    if let Some(QueryTagToken::Relation(relation)) = self.tags.get(index + 1)
+                        && let Some(QueryTagToken::Payload(payload)) = self.tags.get(index + 2)
+                    {
+                        if kind.permissive_comparison() {
+                            bind!(
+                                binder,
+                                " AND (({#kind.columns()}) {#relation} ({payload})) IS NOT FALSE"
+                            );
+                        } else {
+                            bind!(binder, " AND ({#kind.columns()}) {#relation} ({payload})");
+                        }
+                        index += 2;
+                    }
+                    bind!(binder, ")");
+                }
+                QueryTagToken::Relation(_) | QueryTagToken::Payload(_) => {
+                    panic!("Relation or Payload without tag")
+                }
+                QueryTagToken::Not => bind!(binder, " NOT"),
+                QueryTagToken::ExplicitAnd | QueryTagToken::ImplicitAnd => {
+                    bind!(binder, " AND")
+                }
+                QueryTagToken::Or => bind!(binder, " OR"),
+                QueryTagToken::LeftParenthesis => bind!(binder, "("),
+                QueryTagToken::RightParenthesis => bind!(binder, ")"),
+            }
+            index += 1;
+        }
+        // if self.sort.is_some() {
+        //     bind!(binder, " ORDER BY sorting_payload");
+        //     if self.sort_descending {
+        //         bind!(binder, " DESC");
+        //     }
+        // }
+        bind!(binder, ";");
+    }
+}
+
 impl<'a> BuildSQL<'a> for &'a Query {
     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        inserter.push_str("SELECT DISTINCT id AS fileid");
+        inserter.push_str("SELECT id AS fileid");
         if let Some(id) = self.sort.as_ref() {
             inserter.push(", (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload",
             [id.to_sql().expect("SQL Conversion failed")]);
@@ -300,31 +428,46 @@ impl<'a> BuildSQL<'a> for &'a Query {
                 QueryTagToken::StringTag(str) | QueryTagToken::StringPayload(str) => {
                     delcat!(inserter; " ", str.as_str())
                 }
-                QueryTagToken::Tag(id) => {
+                QueryTagToken::Tag((id, kind)) => {
+                    bind!(
+                        inserter,
+                        " EXISTS (SELECT 1 FROM {#kind.tablename()} t2 WHERE t2.fileid = t1.id AND t2.tagid = {id}"
+                    );
                     // we need to check if there is relation and payload
-                    // TODO: instead of TagId, we have a LIST of TagIds --> from "t2.tagid = id" to "t2.tagid IN (id1,id2,etc...)"
                     if let Some(QueryTagToken::Relation(relation)) = self.tags.get(index + 1)
                         && let Some(QueryTagToken::Payload(payload)) = self.tags.get(index + 2)
                     {
-                        // TODO: probably payload.columns does not work as we do not have t2. in the beginning?
-                        delcat!(inserter; " EXISTS (SELECT 1 FROM ", payload.discriminant().tablename(),
-                        " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", id, ")");
-                        if payload.discriminant().permissive_comparison() {
-                            delcat!(
-                                " AND (",
-                                payload.columns(),
-                                relation,
-                                payload,
-                                ") IS NOT FALSE)"
+                        if kind.permissive_comparison() {
+                            bind!(
+                                inserter,
+                                " AND (({#kind.columns()}) {#relation} ({payload})) IS NOT FALSE"
                             );
                         } else {
-                            delcat!(" AND ", payload.columns(), relation, payload, ")");
+                            bind!(inserter, " AND ({#kind.columns()}) {#relation} ({payload})");
                         }
-                        index += 2;
-                    } else {
-                        delcat!(inserter; " EXISTS (SELECT 1 FROM ", NoPayload::TABLE,
-                        " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", id, ")");
                     }
+                    bind!(inserter, ")");
+
+                    //     // TODO: also payload columns and payload have do be surrounded with "(...)"
+                    //     delcat!(inserter; " EXISTS (SELECT 1 FROM ", kind.tablename(),
+                    //     " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", id, ")");
+                    //     if payload.discriminant().permissive_comparison() {
+                    //         delcat!(
+                    //             " AND (",
+                    //             // payload.columns(),
+                    //             relation,
+                    //             payload,
+                    //             ") IS NOT FALSE)"
+                    //         );
+                    //     } else {
+                    //         delcat!(" AND ", "payload.columns()", relation, payload, ")");
+                    //     }
+                    //     index += 2;
+                    // } else {
+                    //     // TODO: get type of tag --> should be included in id?
+                    //     delcat!(inserter; " EXISTS (SELECT 1 FROM ", kind.tablename(),
+                    //     " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", id, ")");
+                    // }
                 }
                 QueryTagToken::Relation(_) | QueryTagToken::Payload(_) => {
                     panic!("Relation or Payload without tag")
@@ -371,16 +514,169 @@ impl<'a> BuildSQL<'a> for &'a Query {
 //     }
 // }
 
+#[cfg(test)]
 mod tests {
 
     use super::*;
-    use crate::database::tag::PayloadType;
-    use crate::database::tag::manager::TagManagerDummy;
+    use crate::database::Database;
+    use crate::test_file;
+
+    #[test]
+    fn test_sql() {
+        let mut db = Database::dummy().unwrap();
+        db.load_csv(test_file!("comprehensive_db.csv"))
+            .expect("should work");
+
+        // Let's find out what the sql should look like! (check payload etc.)
+        // query: nonetag1
+        // db.raw_sql("SELECT id, name, path FROM file t1 WHERE EXISTS (SELECT 1 FROM nonetag t2 WHERE t2.fileid = t1.id AND t2.tagid = 1)");
+        // // query: integertag1
+        // db.raw_sql("SELECT id, name, path FROM file t1 WHERE EXISTS (SELECT 1 FROM integertag t2 WHERE t2.fileid = t1.id AND t2.tagid = 7)");
+        // // query: integertag1 = 42
+        // db.raw_sql("SELECT id, name, path FROM file t1 WHERE EXISTS (SELECT 1 FROM integertag t2 WHERE t2.fileid = t1.id AND t2.tagid = 7 AND value = 42)");
+        // TODO: permissive comparison
+        // db.raw_sql("SELECT DISTINCT id AS fileid FROM file t1 WHERE EXISTS (SELECT 1 FROM integertag t2 WHERE t2.fileid = t1.id AND t2.tagid = 7 AND ((year, month, day) = (2024, null, null)) IS NOT FALSE)");
+        // TODO: sort
+
+        // db.raw_sql("SELECT id, name, path FROM file t1 WHERE EXISTS (SELECT 1 FROM integertag t2 WHERE t2.fileid = t1.id AND t2.tagid = 7 AND (value) >= (50))");
+    }
+
+    #[test]
+    fn test_query_parsing() {
+        let input = "stringtag1=urgent | (integertag1=42 & integertag2=100)";
+        let query = Query::parse(input);
+        let expected = [
+            QueryTagToken::StringTag("stringtag1".to_owned()),
+            QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("urgent".to_owned()),
+            QueryTagToken::Or,
+            QueryTagToken::LeftParenthesis,
+            QueryTagToken::StringTag("integertag1".to_owned()),
+            QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("42".to_owned()),
+            QueryTagToken::ExplicitAnd,
+            QueryTagToken::StringTag("integertag2".to_owned()),
+            QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("100".to_owned()),
+            QueryTagToken::RightParenthesis,
+        ];
+        assert_eq!(query.tags, expected);
+    }
+
+    #[test]
+    fn test_query_normalizing() {
+        let input = "nonetag1 integertag1=42";
+        let query = Query::parse(input).normalize();
+        let expected = [
+            QueryTagToken::StringTag("nonetag1".to_owned()),
+            QueryTagToken::StringTag("integertag1".to_owned()),
+            QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("42".to_owned()),
+            QueryTagToken::ImplicitAnd,
+        ];
+        assert_eq!(query.tags, expected);
+
+        let input = "nonetag1 nonetag2 | nonetag7";
+        let query = Query::parse(input).normalize();
+        let expected = [
+            QueryTagToken::StringTag("nonetag1".to_owned()),
+            QueryTagToken::StringTag("nonetag2".to_owned()),
+            QueryTagToken::StringTag("nonetag7".to_owned()),
+            QueryTagToken::Or,
+            QueryTagToken::ImplicitAnd,
+        ];
+        assert_eq!(query.tags, expected);
+
+        let input = "stringtag1=urgent | (integertag1=42 & integertag2=100)";
+        let query = Query::parse(input).normalize();
+        let expected = [
+            QueryTagToken::StringTag("stringtag1".to_owned()),
+            QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("urgent".to_owned()),
+            QueryTagToken::StringTag("integertag1".to_owned()),
+            QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("42".to_owned()),
+            QueryTagToken::StringTag("integertag2".to_owned()),
+            QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("100".to_owned()),
+            QueryTagToken::ExplicitAnd,
+            QueryTagToken::Or,
+        ];
+        assert_eq!(query.tags, expected);
+    }
+
+    #[test]
+    fn test_query_sqlable() {
+        let input = "nonetag1 integertag1=42";
+        let query = Query::parse(input).normalize().sqlable();
+        let expected = [
+            QueryTagToken::LeftParenthesis,
+            QueryTagToken::StringTag("nonetag1".to_owned()),
+            QueryTagToken::ImplicitAnd,
+            QueryTagToken::StringTag("integertag1".to_owned()),
+            QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("42".to_owned()),
+            QueryTagToken::RightParenthesis,
+        ];
+        assert_eq!(query.tags, expected);
+
+        let input = "nonetag1 nonetag2 | nonetag7";
+        let query = Query::parse(input).normalize().sqlable();
+        let expected = [
+            QueryTagToken::LeftParenthesis,
+            QueryTagToken::StringTag("nonetag1".to_owned()),
+            QueryTagToken::ImplicitAnd,
+            QueryTagToken::LeftParenthesis,
+            QueryTagToken::StringTag("nonetag2".to_owned()),
+            QueryTagToken::Or,
+            QueryTagToken::StringTag("nonetag7".to_owned()),
+            QueryTagToken::RightParenthesis,
+            QueryTagToken::RightParenthesis,
+        ];
+        assert_eq!(query.tags, expected);
+    }
 
     #[test]
     fn test_sql_query() {
-        // let tm = TagManagerDummy::new();
-        // tm.create("author", PayloadType::Creator);
-        let query = Query::parse("author=author1");
+        let mut db = Database::dummy().unwrap();
+        db.load_csv(test_file!("comprehensive_db.csv"))
+            .expect("should work");
+
+        // read with csv reader
+        let mut rdr = csv::ReaderBuilder::new()
+            .flexible(true)
+            .from_path(test_file!("queries.csv"))
+            .expect("should work");
+        for result in rdr.records() {
+            let record = result.expect("test file should have no error");
+            let mut iter = record.iter();
+            let Some(query) = iter.next() else {
+                continue;
+            };
+            if query.starts_with("#") {
+                continue;
+            }
+            let mut expected = Vec::new();
+            for filename in iter {
+                if filename.starts_with("#") {
+                    break;
+                }
+                expected.push(filename);
+            }
+
+            println!("Check query {}", query);
+
+            // dbg: check for raw sql
+            let parsed = Query::parse(query).resolve(&db).normalize().sqlable();
+            let mut binder = SqlStatement::new();
+            parsed.bind(&mut binder);
+            println!("Raw SQL: {}", binder.sql());
+
+            let files = db.query(query).expect("no error should occur");
+            // dbg!(&files);
+            // dbg!(&expected);
+            let result = files.into_iter().map(|file| file.name);
+            assert!(expected.into_iter().eq(result));
+        }
     }
 }

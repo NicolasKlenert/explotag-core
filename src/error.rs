@@ -1,8 +1,36 @@
+use std::fmt::Display;
+
 use subenum::subenum;
 
 use crate::database::tag::PayloadType;
 
-#[subenum(TagManagerError(derive(Copy, Clone, PartialEq, Eq)), FileManagerError)]
+// TODO: create own DB Error
+// TODO: implement From<rusqlite::Error> to DB Error
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DBError {
+    // currently we just use the display method of the error
+    text: String,
+}
+
+impl Display for DBError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl core::error::Error for DBError {}
+
+impl From<rusqlite::Error> for DBError {
+    fn from(value: rusqlite::Error) -> Self {
+        DBError {
+            text: format!("{}", value),
+        }
+    }
+}
+
+// TagManagerError(derive(Copy, Clone, PartialEq, Eq))
+#[subenum(TagManagerError(derive(Clone, PartialEq, Eq)), FileManagerError)]
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {
     #[error("IO error occured")]
@@ -13,10 +41,10 @@ pub enum DataError {
     FileContentError,
     #[error("Database error occured")]
     #[subenum(TagManagerError)]
-    DBError,
-    #[error("Tag already exists")]
+    DBError(DBError),
+    #[error("Tag {0} already exists")]
     #[subenum(TagManagerError)]
-    TagAlreadyExists,
+    TagAlreadyExists(String),
     #[error("Tagname was not fully specified, multiple tags found")]
     #[subenum(TagManagerError)]
     TagnameNotFullySpecified,
@@ -44,6 +72,17 @@ pub enum DataError {
     FilepathInvalid,
     #[error("FileId does not exist")]
     FileIdInvalid,
+}
+
+impl From<DBError> for TagManagerError {
+    fn from(value: DBError) -> Self {
+        TagManagerError::DBError(value)
+    }
+}
+impl From<DBError> for DataError {
+    fn from(value: DBError) -> Self {
+        DataError::DBError(value)
+    }
 }
 
 /**

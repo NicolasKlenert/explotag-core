@@ -119,7 +119,7 @@ impl QueryParser {
     }
 
     fn check_binary_relation(&mut self, counter: usize, negate: bool) {
-        if self.head + counter + 4 >= self.tokens.number_of_tokens() {
+        if self.head + counter + 3 >= self.tokens.number_of_tokens() {
             panic!("Abrupt end of between")
             // return Err(ParseError::InvalidPayload);
         }
@@ -166,11 +166,11 @@ impl QueryParser {
             Relation::LessOrEqual.negate_if(negate),
         ));
         self.query.push(QueryTagToken::StringPayload(payload2));
-        self.head += counter + 4;
+        self.query.push(QueryTagToken::RightParenthesis);
+        self.head += counter + 3;
     }
 
     fn check_unary_relation(&mut self, mut counter: usize, negate: bool) {
-        // check if we have a binary relation
         let relation = QueryTagToken::Relation(
             match self
                 .tokens
@@ -194,7 +194,6 @@ impl QueryParser {
             }
             _ => panic!("No Payload, but relation found!"),
         };
-        counter += 1;
         self.query.push(relation);
         self.query.push(payload);
         self.head += counter;
@@ -213,8 +212,8 @@ impl QueryParser {
                 self.tokens.span(self.head),
                 "Ignoring second boolean connection. Already set one".into(),
             ));
-            self.boolean_connection = true;
         } else {
+            self.boolean_connection = true;
             self.query.push(conn);
         }
     }
@@ -237,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn parser_multiple() {
+    fn parser_explicit_and() {
         let input = "score=500 & author:me & !favorite";
         let result = QueryParser::parse(input);
         let expected = vec![
@@ -254,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn parser_multiple_shorthand() {
+    fn parser_implicit_and() {
         let input = "score=500 author:me !favorite";
         let result = QueryParser::parse(input);
         let expected = vec![
@@ -269,4 +268,29 @@ mod tests {
         ];
         assert_eq!(result, Query::with_tokens(expected));
     }
+
+    #[test]
+    fn parser_between() {
+        let input = "score between 100 and 500 author:me !favorite";
+        let result = QueryParser::parse(input);
+        let expected = vec![
+            QueryTagToken::LeftParenthesis,
+            QueryTagToken::StringTag("score".to_string()),
+            QueryTagToken::Relation(Relation::GreaterOrEqual),
+            QueryTagToken::StringPayload("100".to_string()),
+            QueryTagToken::ExplicitAnd,
+            QueryTagToken::StringTag("score".to_string()),
+            QueryTagToken::Relation(Relation::LessOrEqual),
+            QueryTagToken::StringPayload("500".to_string()),
+            QueryTagToken::RightParenthesis,
+            QueryTagToken::ImplicitAnd,
+            QueryTagToken::StringTag("author:me".to_string()),
+            QueryTagToken::ImplicitAnd,
+            QueryTagToken::Not,
+            QueryTagToken::StringTag("favorite".to_string()),
+        ];
+        assert_eq!(result, Query::with_tokens(expected));
+    }
+
+    // TODO: add tests for parenthesis
 }

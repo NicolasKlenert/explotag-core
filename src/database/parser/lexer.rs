@@ -208,6 +208,7 @@ impl Lexer {
                     }
                 }
                 Ascii::GreaterThanSign => {
+                    seeker.next_ascii();
                     if Some(Ascii::EqualsSign) == seeker.peek_start_byte().and_then(Ascii::from_u8)
                     {
                         Self::advance(seeker, Token::GreaterOrEqual, 2)

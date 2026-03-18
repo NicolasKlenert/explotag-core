@@ -15,17 +15,17 @@ pub trait TagManager {
      * Method only accepts a fully specified component list. Use query otherwise. Default implementation uses query.
      */
     fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError>;
-    fn get_name(&self, id: TagId) -> Result<String, TagManagerError>;
-    fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError>;
-    fn delete(&self, id: TagId) -> Result<(), TagManagerError>;
-    fn alias(&self, id: TagId, name: &str) -> Result<(), TagManagerError>;
+    fn get_name(&mut self, id: TagId) -> Result<String, TagManagerError>;
+    fn create(&mut self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError>;
+    fn delete(&mut self, id: TagId) -> Result<(), TagManagerError>;
+    fn alias(&mut self, id: TagId, name: &str) -> Result<(), TagManagerError>;
     // TODO: remove alias
 
     /**
      * Returns None if the tag already exists but with a different payload. Given name must be the fully specified path of the tag.
      */
     fn get_or_create(
-        &self,
+        &mut self,
         name: &str,
         payload_type: PayloadType,
     ) -> Result<TagId, TagManagerError> {
@@ -84,7 +84,7 @@ impl TagStore {
         payload_type: PayloadType,
     ) -> Result<TagId, TagManagerError> {
         if self.names.contains_key(name) {
-            return Err(TagManagerError::TagAlreadyExists);
+            return Err(TagManagerError::TagAlreadyExists(name.to_owned()));
         }
         let id = self.map.len();
         self.map.push((name.to_string(), payload_type));
@@ -119,19 +119,19 @@ impl TagManager for TagManagerDummy {
         self.store.borrow().get(name)
     }
 
-    fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
+    fn get_name(&mut self, id: TagId) -> Result<String, TagManagerError> {
         self.store.borrow().get_name(id)
     }
 
-    fn create(&self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError> {
+    fn create(&mut self, name: &str, payload_type: PayloadType) -> Result<TagId, TagManagerError> {
         self.store.borrow_mut().create(name, payload_type)
     }
 
-    fn delete(&self, id: TagId) -> Result<(), TagManagerError> {
+    fn delete(&mut self, id: TagId) -> Result<(), TagManagerError> {
         self.store.borrow_mut().delete(id)
     }
 
-    fn alias(&self, id: TagId, name: &str) -> Result<(), TagManagerError> {
+    fn alias(&mut self, id: TagId, name: &str) -> Result<(), TagManagerError> {
         todo!()
     }
 }
@@ -143,29 +143,43 @@ pub(crate) mod tests {
         manager::{TagManager, TagManagerDummy, TagManagerError},
     };
 
-    pub fn test_tag_manager<T: TagManager>(mng: &T) {
-        let id1 = mng.create("tag1", PayloadType::None).unwrap();
-        let id2 = mng.create("tag2", PayloadType::Score).unwrap();
-        let id3 = mng.create("tag3", PayloadType::DateTime).unwrap();
-        let id4 = mng.create("tag4", PayloadType::Creator).unwrap();
+    pub fn test_tag_manager_create<T: TagManager>(mng: &mut T) {
+        mng.create("tag1", PayloadType::None).unwrap();
+        mng.create("tag2", PayloadType::Score).unwrap();
+        mng.create("tag3", PayloadType::DateTime).unwrap();
         // check uniqueness of tag names
         assert!(mng.create("tag1", PayloadType::Date).is_err());
         assert!(mng.create("tag2", PayloadType::Score).is_err());
+    }
+
+    pub fn test_tag_manager_get<T: TagManager>(mng: &mut T) {
+        let id_none = mng.create("nonetag", PayloadType::None).unwrap();
+        let id_integer = mng.create("integertag", PayloadType::Integer).unwrap();
+        let id_score = mng.create("scoretag", PayloadType::Score).unwrap();
+        let id_string = mng.create("stringtag", PayloadType::String).unwrap();
+        let id_date = mng.create("datetag", PayloadType::Date).unwrap();
+        let id_time = mng.create("timetag", PayloadType::Time).unwrap();
+        let id_datetime = mng.create("datetimetag", PayloadType::DateTime).unwrap();
+
         // check retrieval
-        assert_eq!(mng.get("tag1"), Ok((id1, PayloadType::None)));
-        assert_eq!(mng.get("tag2"), Ok((id2, PayloadType::Score)));
-        assert_eq!(mng.get("tag3"), Ok((id3, PayloadType::DateTime)));
-        assert_eq!(mng.get("tag4"), Ok((id4, PayloadType::Creator)));
-        assert_eq!(mng.get("tag_unknown"), Err(TagManagerError::TagnameInvalid));
-        // check name retrieval
-        assert_eq!(mng.get_name(id1).unwrap(), "tag1");
-        assert_eq!(mng.get_name(id2).unwrap(), "tag2");
-        assert_eq!(mng.get_name(id3).unwrap(), "tag3");
-        assert_eq!(mng.get_name(id4).unwrap(), "tag4");
+        assert_eq!(mng.get("nonetag"), Ok((id_none, PayloadType::None)));
         assert_eq!(
-            mng.get_name(TagId { id: -1 }),
-            Err(TagManagerError::TagnameInvalid)
+            mng.get("integertag"),
+            Ok((id_integer, PayloadType::Integer))
         );
+        assert_eq!(mng.get("scoretag"), Ok((id_score, PayloadType::Score)));
+        assert_eq!(mng.get("stringtag"), Ok((id_string, PayloadType::String)));
+        assert_eq!(mng.get("datetag"), Ok((id_date, PayloadType::Date)));
+        assert_eq!(mng.get("timetag"), Ok((id_time, PayloadType::Time)));
+        assert_eq!(
+            mng.get("datetimetag"),
+            Ok((id_datetime, PayloadType::DateTime))
+        );
+        assert_eq!(mng.get("tag_unknown"), Err(TagManagerError::TagnameInvalid));
+    }
+
+    pub fn test_tag_manager_get_or_create<T: TagManager>(mng: &mut T) {
+        let id1 = mng.create("tag1", PayloadType::None).unwrap();
         // check get_or_create
         assert_eq!(mng.get_or_create("tag1", PayloadType::None), Ok(id1));
         assert_eq!(
@@ -176,13 +190,44 @@ pub(crate) mod tests {
             })
         );
         assert!(mng.get_or_create("tag_new", PayloadType::None).is_ok());
-        // TODO: check alias
+    }
+
+    pub fn test_tag_manager_get_name<T: TagManager>(mng: &mut T) {
+        let id1 = mng.create("tag1", PayloadType::None).unwrap();
+        let id2 = mng.create("tag2", PayloadType::Score).unwrap();
+        let id3 = mng.create("tag3", PayloadType::DateTime).unwrap();
+        // check name retrieval
+        assert_eq!(mng.get_name(id1).unwrap(), "tag1");
+        assert_eq!(mng.get_name(id2).unwrap(), "tag2");
+        assert_eq!(mng.get_name(id3).unwrap(), "tag3");
+        assert_eq!(
+            mng.get_name(TagId { id: -1 }),
+            Err(TagManagerError::TagnameInvalid)
+        );
     }
 
     #[test]
-    fn test_dummy_tag_manager() {
-        let mng = TagManagerDummy::new();
-        test_tag_manager(&mng);
+    fn test_dummy_create_tag() {
+        let mut mng = TagManagerDummy::new();
+        test_tag_manager_create(&mut mng);
+    }
+
+    #[test]
+    fn test_dummy_get_tag() {
+        let mut mng = TagManagerDummy::new();
+        test_tag_manager_get(&mut mng);
+    }
+
+    #[test]
+    fn test_dummy_get_or_create_tag() {
+        let mut mng = TagManagerDummy::new();
+        test_tag_manager_get_or_create(&mut mng);
+    }
+
+    #[test]
+    fn test_dummy_get_name_tag() {
+        let mut mng = TagManagerDummy::new();
+        test_tag_manager_get_name(&mut mng);
     }
 }
 

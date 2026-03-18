@@ -1,9 +1,5 @@
-use std::{
-    fmt::{Display, Write},
-    num::NonZero,
-};
+use std::{fmt::Write, num::NonZero};
 
-use explotag_macros::bind;
 use rusqlite::{
     Connection, Rows, Statement, ToSql,
     types::{ToSqlOutput, Value},
@@ -17,16 +13,15 @@ impl<'a> Binder for SqlStatement<'a> {
         self.push_str(s);
     }
 
-    fn bind<T>(&mut self, value: T)
-    where
-        T: Bind<Self>,
-    {
+    fn placeholder(&mut self, cnt: usize) {
         // check if last call was a bind
         if self.sql.ends_with("?") {
-            self.sql.write_str(", ");
+            self.write_str(", ");
         }
         self.write_str("?");
-        value.bind(self);
+        for _ in 1..cnt {
+            self.write_str(", ?");
+        }
     }
 }
 
@@ -40,7 +35,7 @@ impl<'a> Bind<SqlStatement<'a>> for String {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Text(self)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Text(self)));
     }
 }
 
@@ -58,7 +53,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a str {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Borrowed(rusqlite::types::ValueRef::Text(
+        binder.bind_scalar(ToSqlOutput::Borrowed(rusqlite::types::ValueRef::Text(
             self.as_bytes(),
         )));
     }
@@ -119,7 +114,7 @@ impl<'a> Bind<SqlStatement<'a>> for usize {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(self as i64)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(self as i64)));
     }
 }
 
@@ -128,7 +123,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a usize {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(*self as i64)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(*self as i64)));
     }
 }
 
@@ -137,7 +132,7 @@ impl<'a> Bind<SqlStatement<'a>> for u64 {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(self as i64)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(self as i64)));
     }
 }
 
@@ -146,7 +141,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a u64 {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(*self as i64)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(*self as i64)));
     }
 }
 
@@ -155,7 +150,7 @@ impl<'a> Bind<SqlStatement<'a>> for i64 {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(self)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(self)));
     }
 }
 
@@ -164,7 +159,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a i64 {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(*self)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(*self)));
     }
 }
 
@@ -173,7 +168,7 @@ impl<'a> Bind<SqlStatement<'a>> for i32 {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(self as i64)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(self as i64)));
     }
 }
 
@@ -182,7 +177,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a i32 {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(*self as i64)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(*self as i64)));
     }
 }
 
@@ -191,7 +186,7 @@ impl<'a> Bind<SqlStatement<'a>> for f64 {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Real(self)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Real(self)));
     }
 }
 
@@ -200,7 +195,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a f64 {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Real(*self)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Real(*self)));
     }
 }
 
@@ -209,7 +204,7 @@ impl<'a> Bind<SqlStatement<'a>> for u16 {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(self as i64)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(self as i64)));
     }
 }
 
@@ -218,7 +213,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a u16 {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(*self as i64)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(*self as i64)));
     }
 }
 
@@ -227,7 +222,7 @@ impl<'a> Bind<SqlStatement<'a>> for NonZero<u8> {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(self.get() as i64)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(self.get() as i64)));
     }
 }
 
@@ -236,7 +231,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a NonZero<u8> {
     where
         Self: Sized,
     {
-        binder.push_param(ToSqlOutput::Owned(Value::Integer(self.get() as i64)));
+        binder.bind_scalar(ToSqlOutput::Owned(Value::Integer(self.get() as i64)));
     }
 }
 
@@ -250,7 +245,7 @@ where
     {
         match self {
             Some(val) => val.bind(binder),
-            None => binder.push_param(ToSqlOutput::Owned(Value::Null)),
+            None => binder.bind_scalar(ToSqlOutput::Owned(Value::Null)),
         };
     }
 }
@@ -361,6 +356,18 @@ impl<'a> SqlStatement<'a> {
     pub fn new() -> Self {
         Self::default()
     }
+
+    pub fn bind_scalar(&mut self, value: ToSqlOutput<'a>) {
+        // check if last call was a bind
+        if self.sql.ends_with("?") {
+            self.write_str(", ");
+        }
+        // insert placeholder
+        self.write_str("?");
+        // add value
+        self.params.push(value);
+    }
+
     pub fn push_param(&mut self, param: ToSqlOutput<'a>) {
         self.params.push(param);
     }
@@ -388,6 +395,16 @@ impl<'a> SqlStatement<'a> {
 
     pub fn params(&self) -> &Vec<ToSqlOutput<'_>> {
         &self.params
+    }
+
+    pub fn execute(self, conn: &Connection) -> Result<usize, rusqlite::Error> {
+        let mut stmt = conn.prepare(&self.sql)?;
+        let mut cnt = 1;
+        for param in self.params {
+            stmt.raw_bind_parameter(cnt, param)?;
+            cnt += 1;
+        }
+        stmt.raw_execute()
     }
 
     /**
@@ -455,24 +472,7 @@ impl std::cmp::PartialEq<&str> for SqlStatement<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bind::Binder;
-
-    #[test]
-    fn delcat() {
-        let mut text = SqlStatement::new();
-        let reference = &mut text;
-        delcat!(reference; "test1", "test2", "test3");
-        reference.push_str("test4");
-        assert_eq!(text, "test1test2test3test4");
-
-        text.clear();
-        delcat!(&mut text;
-            "word1",
-            "word2",
-            "word3"
-        );
-        assert_eq!(text, "word1word2word3");
-    }
+    use explotag_macros::bind;
 
     #[test]
     fn bind() {

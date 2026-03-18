@@ -92,7 +92,7 @@ pub enum TagExtractionDataStatus {
 impl From<TagManagerError> for TagExtractionDataStatus {
     fn from(value: TagManagerError) -> Self {
         match value {
-            TagManagerError::TagAlreadyExists => TagExtractionDataStatus::Overwrite,
+            TagManagerError::TagAlreadyExists(_) => TagExtractionDataStatus::Overwrite,
             TagManagerError::PayloadInvalid => TagExtractionDataStatus::InvalidPayload,
             TagManagerError::IncongruentPayloadKind { given, expected } => {
                 TagExtractionDataStatus::InvalidPayloadType
@@ -227,7 +227,7 @@ impl DataManager {
      * Add the file to the manager. This also includes all necessary things like thumbnails.
      */
     pub fn take_file_with_rules(
-        &self,
+        &mut self,
         path: &Path,
         rules: &DataCaptureRules,
     ) -> Result<(FileData, ImportData), DataError> {
@@ -255,9 +255,7 @@ impl DataManager {
                 return Err(DataError::HashCollision);
             }
             // add file path
-            self.db
-                .add_filepath(data.id, ext_str, modified)
-                .map_err(|_| DataError::DBError)?;
+            self.db.add_filepath(data.id, ext_str, modified)?;
             // delete file (as it is a duplicate)
             self.fm.delete_file(path);
             Ok((data, ImportData::new(true)))
@@ -279,7 +277,6 @@ impl DataManager {
                     ext_str,
                     modified,
                 )
-                .map_err(|_| DataError::DBError)
                 // move file back
                 .inspect_err(|_| {
                     utils::move_file(&db_path, path)
@@ -293,7 +290,7 @@ impl DataManager {
     }
 
     fn add_extracted_tags(
-        &self,
+        &mut self,
         id: FileId,
         path: &Path,
         rules: &DataCaptureRules,
@@ -312,7 +309,7 @@ impl DataManager {
     }
 
     fn extract_to_db(
-        &self,
+        &mut self,
         id: FileId,
         path: &Path,
         rule: &DataCaptureRule,
@@ -360,7 +357,7 @@ mod tests {
         let filepath = filedir.path().join("temp_note.txt");
         let mut file = File::create(&filepath).expect("could not create file in filedir");
         writeln!(file, "Some content for tmp file!").expect("could not write into file");
-        let dm = DataManager::open(appdir.path()).expect("could not create data manager");
+        let mut dm = DataManager::open(appdir.path()).expect("could not create data manager");
         let rules = DataCaptureRules::default();
 
         let (file, import) = dm

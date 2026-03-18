@@ -7,31 +7,21 @@ use crate::{
     },
 };
 
-use super::{FromRaw, ToRaw};
-use bytemuck::{AnyBitPattern, NoUninit};
-use std::fmt::Display;
+use std::{fmt::Display, str::FromStr};
 
 #[derive(
-    NoUninit,
-    AnyBitPattern,
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    explotag_macros::Bind,
+    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, explotag_macros::Bind,
 )]
 #[repr(C)]
 pub struct Time {}
-// impl FromStr for Time {
-//     type Err = ();
 
-//     fn from_str(s: &str) -> Result<Self, Self::Err> {
-//         todo!()
-//     }
-// }
+impl FromStr for Time {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        todo!()
+    }
+}
 
 impl Time {
     const INFO: [SqlColumnInformation; 0] = [];
@@ -42,13 +32,6 @@ impl Display for Time {
         todo!()
     }
 }
-
-impl FromRaw for Time {
-    fn validate(&self) -> bool {
-        todo!()
-    }
-}
-impl ToRaw for Time {}
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 // #[repr(u8)]

@@ -36,6 +36,6 @@ impl<'a> BuildSQL<'a> for &'a TagQuery {
         if matches!(self.payload, Payload::None(_)) {
             return;
         }
-        delcat!(inserter; " AND ", self.payload.columns(), &self.relation, &self.payload);
+        delcat!(inserter; " AND ", "self.payload.columns()", &self.relation, &self.payload);
     }
 }

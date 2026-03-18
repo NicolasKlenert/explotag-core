@@ -242,7 +242,7 @@ impl ToSqlInsertionParam for Date {
 }
 
 // TODO: derive BindRef has the same effect
-impl<'a, B: Binder> Bind<B> for &'a Date
+impl<B: Binder> Bind<B> for &Date
 where
     u16: Bind<B>,
     Option<NonZeroU8>: Bind<B>,
@@ -251,9 +251,9 @@ where
     where
         Self: Sized,
     {
-        self.year.bind(binder);
-        self.month.bind(binder);
-        self.day.bind(binder);
+        binder.bind(self.year);
+        binder.bind(self.month);
+        binder.bind(self.day);
     }
 }
 
