@@ -8,6 +8,7 @@ pub mod error;
 pub mod filemanager;
 mod list;
 pub mod mounts;
+pub mod row;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {}

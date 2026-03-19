@@ -1,13 +1,9 @@
-use rusqlite::ToSql;
-
 use crate::database::{
-    BuildSQL,
-    file::FileId,
-    statement::delcat,
-    tag::{Payload, TagId},
+    ids::{FileId, TagId},
+    tag::Payload,
 };
 
-use super::{SqlStatement, relation::Relation};
+use super::relation::Relation;
 
 #[derive(Debug, PartialEq)]
 pub struct TagQuery {
@@ -28,14 +24,14 @@ impl TagQuery {
     }
 }
 
-impl<'a> BuildSQL<'a> for &'a TagQuery {
-    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        delcat!(inserter; "SELECT 1 FROM ", self.payload.discriminant().tablename(),
-            " t2 WHERE t2.fileid = ", self.file.to_sql().expect("SQL Conversion failed"),
-            " AND t2.tagid = ", self.tag.to_sql().expect("SQL Conversion failed"));
-        if matches!(self.payload, Payload::None(_)) {
-            return;
-        }
-        delcat!(inserter; " AND ", "self.payload.columns()", &self.relation, &self.payload);
-    }
-}
+// impl<'a> BuildSQL<'a> for &'a TagQuery {
+//     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+//         delcat!(inserter; "SELECT 1 FROM ", self.payload.discriminant().tablename(),
+//             " t2 WHERE t2.fileid = ", self.file.to_sql().expect("SQL Conversion failed"),
+//             " AND t2.tagid = ", self.tag.to_sql().expect("SQL Conversion failed"));
+//         if matches!(self.payload, Payload::None(_)) {
+//             return;
+//         }
+//         delcat!(inserter; " AND ", "self.payload.columns()", &self.relation, &self.payload);
+//     }
+// }

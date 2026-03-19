@@ -4,9 +4,9 @@ use crate::{
         column::{SimpleEnum, SqlColumnInformation, ToSqlInsertionParam},
         statement::SqlStatement,
     },
+    row::{FromRow, Row},
 };
 
-use rusqlite::types::ToSqlOutput;
 use std::str::FromStr;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -54,7 +54,7 @@ impl ToSqlInsertionParam for NoPayload {
 }
 
 impl<'a> Bind<SqlStatement<'a>> for NoPayload {
-    fn bind(self, binder: &mut SqlStatement<'a>)
+    fn bind(self, _: &mut SqlStatement<'a>)
     where
         Self: Sized,
     {
@@ -63,10 +63,19 @@ impl<'a> Bind<SqlStatement<'a>> for NoPayload {
 }
 
 impl<'a> Bind<SqlStatement<'a>> for &'a NoPayload {
-    fn bind(self, binder: &mut SqlStatement<'a>)
+    fn bind(self, _: &mut SqlStatement<'a>)
     where
         Self: Sized,
     {
         //no op
+    }
+}
+
+impl<R> FromRow<R> for NoPayload
+where
+    R: Row<String>,
+{
+    fn from_row(_: &R) -> Self {
+        Self::new()
     }
 }

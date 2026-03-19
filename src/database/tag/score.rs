@@ -1,10 +1,10 @@
 use crate::{
-    bind::Bind,
-    bind::Binder,
+    bind::{Bind, Binder},
     database::{
         column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
         statement::SqlStatement,
     },
+    row::{FromRow, Row},
 };
 
 use super::{FromRaw, ToRaw};
@@ -151,6 +151,19 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Score {
         self.rating.bind(binder);
         self.deviation.bind(binder);
         self.volatility.bind(binder);
+    }
+}
+
+impl<R> FromRow<R> for Score
+where
+    R: Row<f64>,
+{
+    fn from_row(row: &R) -> Self {
+        Self::construct(
+            row.get(Self::INFO[0].name),
+            row.get(Self::INFO[1].name),
+            row.get(Self::INFO[2].name),
+        )
     }
 }
 

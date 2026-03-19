@@ -66,13 +66,13 @@ impl TagStore {
             .ok_or(TagManagerError::TagnameInvalid)
             .copied()?;
         let t = self.map[id].1;
-        Ok((TagId { id: id as i64 }, t))
+        Ok(((id as i64).into(), t))
     }
 
     pub fn get_name(&self, id: TagId) -> Result<String, TagManagerError> {
         Ok(self
             .map
-            .get(id.id as usize)
+            .get(id.value() as usize)
             .ok_or(TagManagerError::TagIdInvalid)?
             .0
             .clone())
@@ -89,7 +89,7 @@ impl TagStore {
         let id = self.map.len();
         self.map.push((name.to_string(), payload_type));
         self.names.insert(name.to_owned(), id);
-        Ok(TagId { id: id as i64 })
+        Ok((id as i64).into())
     }
 
     pub fn delete(&mut self, id: TagId) -> Result<(), TagManagerError> {
@@ -201,7 +201,7 @@ pub(crate) mod tests {
         assert_eq!(mng.get_name(id2).unwrap(), "tag2");
         assert_eq!(mng.get_name(id3).unwrap(), "tag3");
         assert_eq!(
-            mng.get_name(TagId { id: -1 }),
+            mng.get_name(TagId::new(-1)),
             Err(TagManagerError::TagnameInvalid)
         );
     }

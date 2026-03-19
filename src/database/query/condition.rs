@@ -1,12 +1,6 @@
-use rusqlite::ToSql;
+use crate::database::{ids::TagId, tag::Payload};
 
-use crate::database::{
-    BuildSQL,
-    statement::delcat,
-    tag::{Payload, TagId},
-};
-
-use super::{SqlStatement, relation::Relation};
+use super::relation::Relation;
 
 // TODO: we only want one condition, not multiple (!)
 // TODO: condition is relation operator and string payload
@@ -38,14 +32,14 @@ impl TagConditionQuery {
     }
 }
 
-impl<'a> BuildSQL<'a> for &'a TagConditionQuery {
-    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        delcat!(inserter; " EXISTS (SELECT 1 FROM ", self.payload.tablename(),
-            " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", self.tag.to_sql().expect("SQL Conversion failed"));
-        if self.payload.is_empty() {
-            inserter.push_char(')');
-        } else {
-            delcat!(inserter; " AND ", "self.payload.columns()", &self.relation, &self.payload, ")");
-        }
-    }
-}
+// impl<'a> BuildSQL<'a> for &'a TagConditionQuery {
+//     fn build_sql(self, inserter: &mut SqlStatement<'a>) {
+//         delcat!(inserter; " EXISTS (SELECT 1 FROM ", self.payload.tablename(),
+//             " t2 WHERE t2.fileid = t1.id AND t2.tagid = ", self.tag.to_sql().expect("SQL Conversion failed"));
+//         if self.payload.is_empty() {
+//             inserter.push_char(')');
+//         } else {
+//             delcat!(inserter; " AND ", "self.payload.columns()", &self.relation, &self.payload, ")");
+//         }
+//     }
+// }

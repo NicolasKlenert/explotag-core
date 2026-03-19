@@ -1,10 +1,10 @@
 use crate::{
-    bind::Bind,
-    bind::Binder,
+    bind::{Bind, Binder},
     database::{
         column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
         statement::SqlStatement,
     },
+    row::{FromRow, Row},
 };
 
 use bytemuck::{AnyBitPattern, NoUninit};
@@ -38,6 +38,10 @@ impl Integer {
         affinity: SqlColumnAffinity::Integer,
         nullable: false,
     }];
+
+    pub fn new(value: u64) -> Self {
+        Self { value }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -98,5 +102,14 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Integer {
         Self: Sized,
     {
         self.value.bind(binder);
+    }
+}
+
+impl<R> FromRow<R> for Integer
+where
+    R: Row<u64>,
+{
+    fn from_row(row: &R) -> Self {
+        Self::new(row.get(Self::INFO[0].name))
     }
 }

@@ -6,9 +6,9 @@ use crate::database::tag::manager::TagManager;
 
 use super::statement::SqlStatement;
 use super::{
+    ids::TagId,
     parser::{ParseError, query::QueryParser},
     tag::Payload,
-    tag::TagId,
 };
 use explotag_macros::bind;
 use relation::Relation;
@@ -63,7 +63,7 @@ impl SortOption {
 /**
  * Query Pipeline:
  * 1) Parsing
- * 2) Getting List of IDs (and Payload Types) from TagName
+ * 2) Getting [Lists of] IDs (and Payload Types) from TagName
  * 3) For each TagId, we try to parse payload given the payload type
  * 4) If successfull, we use the payload columns in the buildSQL to check for the specified payload in the database
  * 5) Non successfull payload parsing is ignored (as long as another valid tagid was found). [basically different payload types are just different payloads]
@@ -73,12 +73,13 @@ impl SortOption {
 pub struct Query {
     tags: Vec<QueryTagToken>,
     sort: SortOption,
+    // TODO: have a folder mode -> only get files which have the correct folder-id (folder-ids represent the tree hierarchy we know and hate)
+    // TODO: each file has a unique folder-id OR null (do we have null?)
+    // TODO: when a file is given, we check its path --> we create folder-ids if necessary...
+    // TODO: such the "path" string in file should(?) only contain the filename with extension --> we might want to seperate them too.
     errors: Vec<ParseError>,
 }
 
-/**
- * Sorted after precedence (higher is stronger)
- */
 #[derive(Debug, Clone, PartialEq)]
 pub enum QueryTagToken {
     StringTag(String),
@@ -127,6 +128,12 @@ impl Query {
 
     pub fn sort(mut self, tag: &str) -> Self {
         self.sort.sort(tag.to_owned());
+        self
+    }
+
+    pub fn sort_ascending(mut self, tag: &str) -> Self {
+        self.sort.sort(tag.to_owned());
+        self.sort.ascending = true;
         self
     }
 
@@ -644,6 +651,21 @@ mod tests {
             .map(|item| item.name)
             .collect();
         let expected = ["file4", "file2", "file1", "file3", "file5"];
+        assert_eq!(files, expected);
+
+        // sort date ascending
+        let query = Query::parse("datetag1")
+            .sort_ascending("datetag1")
+            .resolve(&db)
+            .normalize()
+            .sqlable();
+
+        let files: Vec<String> = db
+            .query_raw(&query)
+            .into_iter()
+            .map(|item| item.name)
+            .collect();
+        let expected = ["file5", "file3", "file1", "file2", "file4"];
         assert_eq!(files, expected);
     }
 

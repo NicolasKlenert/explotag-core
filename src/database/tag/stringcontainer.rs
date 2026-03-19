@@ -5,6 +5,7 @@ use crate::{
         column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
         statement::SqlStatement,
     },
+    row::{FromRow, Row},
 };
 
 use std::{fmt::Display, num::ParseIntError, str::FromStr};
@@ -34,6 +35,10 @@ impl StringContainer {
         affinity: SqlColumnAffinity::Text,
         nullable: false,
     }];
+
+    pub fn new(value: String) -> Self {
+        Self { value }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -92,5 +97,14 @@ impl<'a> Bind<SqlStatement<'a>> for &'a StringContainer {
     {
         // self.value.as_str() is nicer in this case, but in general we may want to do it like that...
         (&self.value).bind(binder);
+    }
+}
+
+impl<R> FromRow<R> for StringContainer
+where
+    R: Row<String>,
+{
+    fn from_row(row: &R) -> Self {
+        Self::new(row.get(Self::INFO[0].name))
     }
 }

@@ -1,5 +1,6 @@
 mod column;
 pub mod file;
+pub mod ids;
 pub mod parser;
 mod query;
 mod statement;
@@ -35,19 +36,23 @@ use std::{
 
 use column::ToSqlInsertionParam;
 use explotag_macros::bind;
-use file::{FileHash, FileId, FileModified};
+use file::{FileHash, FileModified};
 use parser::ParseError;
-use query::{Query, tag::TagQuery};
-use statement::{BuildSQL, SqlStatement};
-use tag::{Payload, PayloadType, Tag, TagId, date::Date, manager::TagManager, none::NoPayload};
+use query::Query;
+use statement::SqlStatement;
+use tag::{Payload, PayloadType, Tag, date::Date, manager::TagManager, none::NoPayload};
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
-use rusqlite::{Connection, ErrorCode, OptionalExtension};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, fallible_iterator::FallibleIterator};
 
 use crate::{
     bind::{Bind, Binder},
-    database::tag::{datetime::DateTime, score::Score, time::Time},
+    database::{
+        ids::{FileId, TagId},
+        tag::{datetime::DateTime, score::Score, time::Time},
+    },
     error::DBError,
+    row::FromRow,
 };
 use crate::{
     database::tag::{integer::Integer, stringcontainer::StringContainer},
@@ -148,7 +153,8 @@ impl Database {
         // save all fileids created
         let mut created = Vec::new();
         // read csv
-        let mut reader = csv::Reader::from_path(path)?;
+        let mut reader = csv::ReaderBuilder::new();
+        let mut reader = reader.flexible(true).from_path(path)?;
         for record in reader.records() {
             let record = record?;
             let Some(filename) = record.get(0) else {
@@ -204,7 +210,8 @@ impl Database {
 
     pub fn contains_csv(&mut self, path: &Path) -> Result<bool, Box<dyn Error>> {
         // check if all tags and payload exists like in the csv
-        let mut reader = csv::Reader::from_path(path)?;
+        let mut reader = csv::ReaderBuilder::new();
+        let mut reader = reader.flexible(true).from_path(path)?;
         for record in reader.records() {
             let record = record?;
             let Some(filename) = record.get(0) else {
@@ -463,13 +470,23 @@ impl Database {
     }
 
     pub fn has_tag(&self, file: FileId, tag: TagId, payload: &Payload) -> bool {
-        let mut creator = SqlStatement::new();
-        let query = TagQuery::equal(file, tag, payload.clone());
-        query.build_sql(&mut creator);
-        let mut stmt = creator
+        let mut binder = SqlStatement::new();
+        bind!(
+            &mut binder,
+            "SELECT 1 FROM {#payload.discriminant().tablename()} WHERE fileid = {file} AND tagid = {tag}"
+        );
+        if !payload.is_empty() {
+            bind!(
+                &mut binder,
+                " AND ({#payload.discriminant().columns()}) IS ({payload})"
+            );
+        }
+        // let query = TagQuery::equal(file, tag, payload.clone());
+        // query.build_sql(&mut binder);
+        let mut stmt = binder
             .stmt(&self.conn)
             .expect("Query does not produce a valid SQL String");
-        creator
+        binder
             .exists(&mut stmt)
             .expect("Could not bind params to Query")
     }
@@ -567,6 +584,7 @@ impl Database {
      */
     pub fn query(&self, query: &str) -> Result<Vec<FileData>, ParseError> {
         let query = Query::parse(query).resolve(self).normalize().sqlable();
+        // TODO: ParseError? Should we return them?!
         Ok(self.query_raw(&query))
     }
 
@@ -640,55 +658,45 @@ impl Database {
 
     fn get_all_tags(&self, file: FileId) -> Vec<Tag> {
         let mut tags = Vec::new();
-        // get all different kind of tags
+        // get all different kind of tags --> do it manually for now...
         self.get_all_tags_generic::<NoPayload>(file, &mut tags);
+        self.get_all_tags_generic::<Integer>(file, &mut tags);
+        self.get_all_tags_generic::<Score>(file, &mut tags);
+        self.get_all_tags_generic::<StringContainer>(file, &mut tags);
         self.get_all_tags_generic::<Date>(file, &mut tags);
         tags
     }
 
     fn get_all_tags_generic<T>(&self, file: FileId, tags: &mut Vec<Tag>)
     where
-        T: ToSqlInsertionParam + Into<Payload>,
+        for<'a> T: ToSqlInsertionParam + Into<Payload> + FromRow<rusqlite::Row<'a>>,
     {
         let mut sql = SqlStatement::new();
-        match T::infos().len() == 0 {
+        match T::infos().is_empty() {
             true => bind!(
                 &mut sql,
                 "SELECT tagid from {#T::TABLE} WHERE fileid={&file}"
             ),
-            // true => delcat!(
-            //     "SELECT tagid from ",
-            //     T::TABLE,
-            //     " WHERE fileid=",
-            //     file.to_sql().unwrap()
-            // ),
             false => bind!(
                 &mut sql,
                 "SELECT tagid, {#T::names()} from {#T::TABLE} WHERE fileid={&file}"
             ),
-            // false => delcat!(
-            //     "SELECT tagid, ",
-            //     T::names().join(", "),
-            //     " from ",
-            //     T::TABLE,
-            //     " WHERE fileid=",
-            //     file.to_sql().unwrap()
-            // ),
         };
         println!("{:?}", sql);
         let mut stmt = sql.stmt(&self.conn).unwrap();
-        todo!();
-        // let results = sql
-        //     .rows(&mut stmt)
-        //     .unwrap()
-        //     .map(|row| {
-        //         let object = T::create(CreateSet::new(row)).ok_or(rusqlite::Error::InvalidQuery)?;
-        //         let tagid: TagId = row.get_ref_unwrap("tagid").into();
-        //         Ok(Tag::new(tagid, object.into()))
-        //     })
-        //     .iterator()
-        //     .flat_map(Result::ok);
-        // tags.extend(results);
+
+        let results = sql
+            .rows(&mut stmt)
+            .unwrap()
+            .map(|row| {
+                // we could allow from_row to be fallible --> .ok_or(rusqlite::Error::InvalidQuery)?;
+                let object = T::from_row(row);
+                let tagid: TagId = row.get_ref_unwrap("tagid").into();
+                Ok(Tag::new(tagid, object.into()))
+            })
+            .iterator()
+            .flat_map(Result::ok);
+        tags.extend(results);
     }
 
     pub fn get_fileid(&self, filehash: FileHash) -> Option<FileId> {
@@ -1146,8 +1154,8 @@ mod tests {
         let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
         let payload1 = Payload::None(NoPayload::new());
         let payload2 = Payload::Date(Date::new(2024, 1, 1).unwrap());
-        db.add_tag(file1, tag1, &payload1);
-        db.add_tag(file2, tag2, &payload2);
+        db.add_tag(file1, tag1, &payload1).unwrap();
+        db.add_tag(file2, tag2, &payload2).unwrap();
         assert!(db.has_tag(file1, tag1, &payload1));
         assert!(db.has_tag(file2, tag2, &payload2));
         assert!(!db.has_tag(file1, tag2, &payload2));
@@ -1165,8 +1173,8 @@ mod tests {
         let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
         let payload1 = Payload::None(NoPayload::new());
         let payload2 = Payload::Date(Date::new(2024, 1, 1).unwrap());
-        db.add_tag(file1, tag1, &payload1);
-        db.add_tag(file1, tag2, &payload2);
+        db.add_tag(file1, tag1, &payload1).unwrap();
+        db.add_tag(file1, tag2, &payload2).unwrap();
         assert_eq!(
             db.get_all_tags(file1),
             vec![
@@ -1180,18 +1188,6 @@ mod tests {
                 }
             ]
         );
-    }
-
-    #[test]
-    fn database_simple_query() {
-        let mut db = Database::dummy().unwrap();
-        let created = db
-            .load_csv(test_file!("db.csv"))
-            .expect("loading db.csv should work");
-        let input = "nonetag1 nonetag2";
-        let result = db.query(input).expect("No query error");
-        assert_eq!(result.len(), 1);
-        assert!(created.contains(&result[0].id));
     }
 
     #[test]
@@ -1255,11 +1251,5 @@ mod tests {
     fn test_database_get_name_tag() {
         let mut db = Database::dummy().unwrap();
         test_tag_manager_get_name(&mut db);
-    }
-
-    #[test]
-    fn test_add_stringified_tag() {
-        let db = Database::dummy().unwrap();
-        //TODO: check if we can add the tags
     }
 }

@@ -1,7 +1,5 @@
 use std::fmt::Display;
 
-use super::super::{BuildSQL, statement::SqlStatement};
-
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Relation {
     Equal,
@@ -50,20 +48,5 @@ impl Display for Relation {
             Relation::Is => "IS",
             Relation::IsNot => "IS NOT",
         })
-    }
-}
-
-impl<'a> BuildSQL<'a> for &Relation {
-    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        inserter.push_str(match self {
-            Relation::Equal => "=",
-            Relation::NotEqual => "<>",
-            Relation::Less => "<",
-            Relation::GreaterOrEqual => ">=",
-            Relation::LessOrEqual => "<=",
-            Relation::Greater => ">",
-            Relation::Is => "IS",
-            Relation::IsNot => "IS NOT",
-        });
     }
 }

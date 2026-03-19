@@ -4,6 +4,7 @@ use crate::{
         column::{SimpleEnum, SqlColumnAffinity, SqlColumnInformation, ToSqlInsertionParam},
         statement::SqlStatement,
     },
+    row::{FromRow, Row},
 };
 
 use super::{FromRaw, ToRaw, optionparse::OptionParseExt};
@@ -241,7 +242,7 @@ impl ToSqlInsertionParam for Date {
     // }
 }
 
-// TODO: derive BindRef has the same effect
+// TODO: derive BindRef has the same effect?
 impl<B: Binder> Bind<B> for &Date
 where
     u16: Bind<B>,
@@ -254,6 +255,20 @@ where
         binder.bind(self.year);
         binder.bind(self.month);
         binder.bind(self.day);
+    }
+}
+
+impl<R> FromRow<R> for Date
+where
+    R: Row<u16> + Row<Option<NonZeroU8>>,
+{
+    fn from_row(row: &R) -> Self {
+        Self::new_optional(
+            row.get(Self::INFO[0].name),
+            row.get(Self::INFO[1].name),
+            row.get(Self::INFO[2].name),
+        )
+        .unwrap()
     }
 }
 

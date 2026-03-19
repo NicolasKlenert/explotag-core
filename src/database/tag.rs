@@ -9,7 +9,7 @@ use datetime::DateTime;
 use none::NoPayload;
 use rusqlite::{
     ToSql,
-    types::{FromSql, FromSqlError, ToSqlOutput, ValueRef},
+    types::{FromSql, FromSqlError, ToSqlOutput},
 };
 use score::Score;
 use time::Time;
@@ -18,15 +18,12 @@ use crate::{
     bind::{Bind, Binder},
     database::{
         column::{Names, SqlColumnInformation},
+        ids::TagId,
         tag::{integer::Integer, stringcontainer::StringContainer},
     },
 };
 
-use super::statement::SqlStatement;
-use super::{
-    column::ToSqlInsertionParam,
-    statement::{BuildSQL, join::JoinExt},
-};
+use super::column::ToSqlInsertionParam;
 
 // pub mod component;
 pub mod date;
@@ -179,9 +176,19 @@ impl From<NoPayload> for Payload {
         Payload::None(value)
     }
 }
+impl From<Integer> for Payload {
+    fn from(value: Integer) -> Self {
+        Payload::Integer(value)
+    }
+}
 impl From<Score> for Payload {
     fn from(value: Score) -> Self {
         Payload::Score(value)
+    }
+}
+impl From<StringContainer> for Payload {
+    fn from(value: StringContainer) -> Self {
+        Payload::String(value)
     }
 }
 impl From<Date> for Payload {
@@ -357,7 +364,7 @@ impl Payload {
         self.discriminant().columns()
     }
 
-    fn permissive_comparison(&self) -> bool {
+    pub fn permissive_comparison(&self) -> bool {
         self.discriminant().permissive_comparison()
     }
 
@@ -432,22 +439,6 @@ where
     }
 }
 
-impl<'a> BuildSQL<'a> for &'a Payload {
-    // TODO: momentarily ALL columns are checked against the payload! --> only use the same columns the payload is using!
-    // TODO: for that to work, there must be a parsing option from string to a specific payload
-    // TODO: -> take the columnset of a successful parse and use it here!
-    // TODO: maybe none is "well behaved" and we can always compare ALL columns!
-    fn build_sql(self, inserter: &mut SqlStatement<'a>) {
-        // inserter.push_char('(');
-        // match self {
-        //     Payload::None(nopayload) => NoPayload::params(nopayload).join(", ").build_sql(inserter),
-        //     Payload::Date(date) => Date::params(date).join(", ").build_sql(inserter),
-        //     _ => todo!(),
-        // }
-        // inserter.push_char(')');
-    }
-}
-
 // impl From<Payload> for ToSqlOutput<'_> {
 //     fn from(value: Payload) -> Self {
 //         ToSqlOutput::Owned(value.into())
@@ -510,78 +501,6 @@ impl From<&PayloadType> for ToSqlOutput<'_> {
 }
 
 impl ToSql for PayloadType {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self))
-    }
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub struct TagId {
-    id: i64,
-}
-
-impl From<i64> for TagId {
-    fn from(value: i64) -> Self {
-        TagId { id: value }
-    }
-}
-
-impl<'a> Bind<SqlStatement<'a>> for TagId {
-    fn bind(self, binder: &mut SqlStatement<'a>)
-    where
-        Self: Sized,
-    {
-        self.id.bind(binder)
-    }
-}
-
-impl<'a> Bind<SqlStatement<'a>> for &'a TagId {
-    fn bind(self, binder: &mut SqlStatement<'a>)
-    where
-        Self: Sized,
-    {
-        self.id.bind(binder)
-    }
-}
-
-impl FromSql for TagId {
-    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
-        let id = i64::column_result(value)?;
-        Ok(TagId { id })
-    }
-}
-
-impl From<ValueRef<'_>> for TagId {
-    fn from(value: ValueRef<'_>) -> Self {
-        FromSql::column_result(value).expect("Always works")
-    }
-}
-
-impl From<TagId> for rusqlite::types::Value {
-    fn from(value: TagId) -> Self {
-        Self::Integer(value.id)
-    }
-}
-
-impl From<&TagId> for rusqlite::types::Value {
-    fn from(value: &TagId) -> Self {
-        Self::Integer(value.id)
-    }
-}
-
-impl From<TagId> for ToSqlOutput<'_> {
-    fn from(value: TagId) -> Self {
-        ToSqlOutput::Owned(value.into())
-    }
-}
-
-impl From<&TagId> for ToSqlOutput<'_> {
-    fn from(value: &TagId) -> Self {
-        ToSqlOutput::Owned(value.into())
-    }
-}
-
-impl ToSql for TagId {
     fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
         Ok(ToSqlOutput::from(self))
     }

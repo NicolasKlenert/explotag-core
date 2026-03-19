@@ -6,7 +6,8 @@ use std::{
 use crate::{
     database::{
         Database,
-        file::{FileHash, FileId, FileModified},
+        file::{FileHash, FileModified},
+        ids::FileId,
         tag::NamedTag,
     },
     datacatpure::{DataCaptureRule, DataCaptureRuleError, DataCaptureRules},

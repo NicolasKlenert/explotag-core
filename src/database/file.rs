@@ -7,8 +7,6 @@ use rusqlite::{
 };
 use xxhash_rust::xxh3::Xxh3;
 
-use crate::{bind::Bind, bind::Binder, database::statement::SqlStatement};
-
 // pub enum FileKind {
 //     Unknown,
 
@@ -122,77 +120,6 @@ impl FromSql for FileHash {
 impl ToSql for FileHash {
     fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
         self.hash.to_sql()
-    }
-}
-
-#[derive(
-    Debug, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, explotag_macros::Bind,
-)]
-pub struct FileId {
-    id: i64,
-}
-
-impl FileId {
-    pub fn display(&self) -> String {
-        BASE64_URL_SAFE_NO_PAD.encode(self.id.to_le_bytes())
-    }
-}
-
-impl From<i64> for FileId {
-    fn from(value: i64) -> Self {
-        FileId { id: value }
-    }
-}
-
-impl<'a> Bind<SqlStatement<'a>> for &'a FileId {
-    fn bind(self, binder: &mut SqlStatement<'a>)
-    where
-        Self: Sized,
-    {
-        self.id.bind(binder)
-    }
-}
-
-impl FromSql for FileId {
-    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
-        let id = i64::column_result(value)?;
-        Ok(FileId { id })
-    }
-}
-
-impl From<FileId> for rusqlite::types::Value {
-    fn from(value: FileId) -> Self {
-        Self::Integer(value.id)
-    }
-}
-
-impl From<&FileId> for rusqlite::types::Value {
-    fn from(value: &FileId) -> Self {
-        Self::Integer(value.id)
-    }
-}
-
-// impl From<&FileId> for rusqlite::types::ValueRef<'_> {
-//     fn from(value: &FileId) -> Self {
-//         Self::Blob(&value.hash.to_be_bytes().to_vec())
-//     }
-// }
-
-impl From<FileId> for ToSqlOutput<'_> {
-    fn from(value: FileId) -> Self {
-        ToSqlOutput::Owned(value.into())
-    }
-}
-
-impl From<&FileId> for ToSqlOutput<'_> {
-    fn from(value: &FileId) -> Self {
-        ToSqlOutput::Owned(value.into())
-    }
-}
-
-impl ToSql for FileId {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self))
     }
 }
 
