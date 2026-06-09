@@ -340,7 +340,6 @@ impl DataManager {
         };
         let tag_id = match self
             .db
-            .tags()
             .resert_tagname(&tag.tagname, tag.payload.discriminant())
             .map_err(Into::<TagExtractionDataStatus>::into)
         {
@@ -349,7 +348,6 @@ impl DataManager {
         };
         let status = self
             .db
-            .tags()
             .add_tag(id, tag_id, &tag.payload)
             .map_err(Into::<TagExtractionDataStatus>::into)
             .err()

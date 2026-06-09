@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::{
     database::{
-        Binder,
+        Binder, Database,
         column::ToSqlInsertionParam,
         file::FileHash,
         ids::{FileId, TagId},
@@ -17,16 +17,7 @@ use crate::{
     row::FromRow,
 };
 
-#[derive(Debug)]
-pub struct FileDOA<'a> {
-    conn: &'a mut Connection,
-}
-
-impl<'conn> FileDOA<'conn> {
-    pub fn new(conn: &'conn mut Connection) -> Self {
-        FileDOA { conn }
-    }
-
+impl Database {
     /// PERF: should not be used as the hash must be calculated from the file
     pub fn get_tags_of_file(&self, file: &Path) -> Option<Vec<Tag>> {
         let Ok(filehash) = FileHash::from_path(file) else {
@@ -104,11 +95,8 @@ mod tests {
             .insert_fileid("filename", FileHash::from_value(0u128), "dummy")
             .expect("should work");
 
-        assert_eq!(
-            db.files().get_fileid(FileHash::from_value(0u128)),
-            Some(fileid)
-        );
-        assert_eq!(db.files().get_fileid(FileHash::from_value(1u128)), None);
+        assert_eq!(db.get_fileid(FileHash::from_value(0u128)), Some(fileid));
+        assert_eq!(db.get_fileid(FileHash::from_value(1u128)), None);
     }
 
     #[test]
@@ -117,14 +105,14 @@ mod tests {
         let file1 = db
             .insert_fileid("file1", FileHash::from_raw("file1".as_bytes()), "file1")
             .expect("test");
-        let tag1 = db.tags().create_tag("tag1", PayloadType::None).unwrap();
-        let tag2 = db.tags().create_tag("tag2", PayloadType::Date).unwrap();
+        let tag1 = db.create_tag("tag1", PayloadType::None).unwrap();
+        let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
         let payload1 = Payload::None(NoPayload::new());
         let payload2 = Payload::Date(Date::new(2024, 1, 1).unwrap());
-        db.tags().add_tag(file1, tag1, &payload1).unwrap();
-        db.tags().add_tag(file1, tag2, &payload2).unwrap();
+        db.add_tag(file1, tag1, &payload1).unwrap();
+        db.add_tag(file1, tag2, &payload2).unwrap();
         assert_eq!(
-            db.files().get_all_tags(file1),
+            db.get_all_tags(file1),
             vec![
                 Tag {
                     tag: tag1,

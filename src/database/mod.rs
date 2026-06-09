@@ -47,7 +47,6 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::{
     bind::{Bind, Binder},
     database::{
-        doa::{file::FileDOA, folder::FolderDAO, tag::TagDAO, tag::TagTAO},
         ids::{FileId, TagId},
         tag::{datetime::DateTime, score::Score, time::Time},
     },
@@ -79,10 +78,6 @@ pub struct Transaction<'a> {
 }
 
 impl<'a> Transaction<'a> {
-    pub fn tags(self) -> TagTAO<'a> {
-        TagTAO::new(self.tx)
-    }
-
     pub fn commit(self) -> Result<(), DBError> {
         Ok(self.tx.commit()?)
     }
@@ -113,19 +108,6 @@ impl Database {
         let db = Database { conn };
         db.initialize()?;
         Ok(db)
-    }
-
-    // better: tags and tags_mut?! --> tags mut only necessary for transactions...so we should use transaction instead
-    pub fn tags(self) -> TagDAO {
-        TagDAO::new(self.conn)
-    }
-
-    pub fn files<'a>(&'a mut self) -> FileDOA<'a> {
-        FileDOA::new(&mut self.conn)
-    }
-
-    pub fn folders<'a>(&'a mut self) -> FolderDAO<'a> {
-        FolderDAO::new(&mut self.conn)
     }
 
     pub fn transaction(&mut self) -> Result<Transaction<'_>, DBError> {
@@ -175,7 +157,7 @@ impl Database {
             // TODO: this can probably be just .filename()
             let (_, filename) = Utf8Path::new(filepath).split_parent();
             // TODO: use upsert
-            let fileid = self.files().get_fileid(filehash).unwrap_or_else(|| {
+            let fileid = self.get_fileid(filehash).unwrap_or_else(|| {
                 let id = self
                     .insert_fileid(filename, filehash, filepath)
                     .expect("Database Error");
@@ -185,14 +167,12 @@ impl Database {
             // TODO: add filepath
             // self.add_filepath(id, path, modified);
             // check if tag exists, if not create
-            let tagid = self
-                .tags()
-                .resert_tagname(tagname, payload.discriminant())?;
+            let tagid = self.resert_tagname(tagname, payload.discriminant())?;
             // .map_err(|err| {
             //     // TODO: map error for real?
             //     <Box<dyn Error>>::from(err)
             // })?;
-            self.tags().add_tag(fileid, tagid, &payload)?;
+            self.add_tag(fileid, tagid, &payload)?;
         }
 
         // let lines = std::io::BufReader::new(File::open(path)?).lines();
@@ -229,12 +209,9 @@ impl Database {
 
             // check if filename exists, if not error
             let filehash = FileHash::from_raw(filename.as_bytes());
-            let fileid = self
-                .files()
-                .get_fileid(filehash)
-                .ok_or("Filename does not exist")?;
+            let fileid = self.get_fileid(filehash).ok_or("Filename does not exist")?;
             // resolve tag
-            let (tagid, kind) = self.tags().resolve_tagname(tagname).map_err(convert)?;
+            let (tagid, kind) = self.resolve_tagname(tagname).map_err(convert)?;
             // check if payload types are congruent
             if kind != payload.discriminant() {
                 return Err(Box::new(DataError::IncongruentPayloadKind {
@@ -243,7 +220,7 @@ impl Database {
                 }));
             }
             // check tag
-            if !self.tags().has_tag(fileid, tagid, &payload) {
+            if !self.has_tag(fileid, tagid, &payload) {
                 return Ok(false);
             }
         }
@@ -366,10 +343,7 @@ impl Database {
      * Return all files queried.
      */
     pub fn query(&mut self, query: &str) -> Result<Vec<FileData>, ParseError> {
-        let query = Query::parse(query)
-            .resolve(&self.tags())
-            .normalize()
-            .sqlable();
+        let query = Query::parse(query).resolve(self).normalize().sqlable();
         // TODO: ParseError? Should we return them?!
         Ok(self.query_raw(&query))
     }
@@ -526,7 +500,7 @@ impl Database {
         let (folder, filename) = Utf8Path::new(path.as_ref()).split_parent();
         // add folders
         if let Some(folder) = folder {
-            self.folders().insert_folders(folder).expect("load csv");
+            self.insert_folders(folder).expect("load csv");
             // TODO: here also, we must commit only AFTER all is done --> after self.conn --> we need tx --> DAO should take either connection or transaction
         }
 

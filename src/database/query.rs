@@ -625,7 +625,7 @@ mod tests {
         // sort
         let query = Query::parse("datetag1")
             .sort("integertag1")
-            .resolve(&db.tags())
+            .resolve(&db)
             .normalize()
             .sqlable();
 
@@ -640,7 +640,7 @@ mod tests {
         // only sort, without query (missing payload -> last)
         let query = Query::parse("")
             .sort("integertag1")
-            .resolve(&db.tags())
+            .resolve(&db)
             .normalize()
             .sqlable();
 
@@ -657,7 +657,7 @@ mod tests {
         // sort date
         let query = Query::parse("datetag1")
             .sort("datetag1")
-            .resolve(&db.tags())
+            .resolve(&db)
             .normalize()
             .sqlable();
 
@@ -672,7 +672,7 @@ mod tests {
         // sort date ascending
         let query = Query::parse("datetag1")
             .sort_ascending("datetag1")
-            .resolve(&db.tags())
+            .resolve(&db)
             .normalize()
             .sqlable();
 
@@ -694,7 +694,7 @@ mod tests {
         // folder exact (TODO)
         let query = Query::parse("datetag1")
             .sort("integertag1")
-            .resolve(&db.tags())
+            .resolve(&db)
             .normalize()
             .sqlable();
 

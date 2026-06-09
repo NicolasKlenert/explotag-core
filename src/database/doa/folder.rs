@@ -1,18 +1,9 @@
 use camino::Utf8Path;
 use rusqlite::{Connection, Transaction};
 
-use crate::{error::DataError, extensions::utf8_path_ext::Utf8PathExt};
+use crate::{database::Database, error::DataError, extensions::utf8_path_ext::Utf8PathExt};
 
-#[derive(Debug)]
-pub struct FolderDAO<'a> {
-    conn: &'a mut Connection,
-}
-
-impl<'conn> FolderDAO<'conn> {
-    pub fn new(conn: &'conn mut Connection) -> Self {
-        FolderDAO { conn }
-    }
-
+impl Database {
     /**
      * Create all folders in path. Path must be a directory.
      */
@@ -56,18 +47,13 @@ mod tests {
     fn test_database_insert_folders() {
         let mut db = Database::dummy().unwrap();
         let path = Utf8Path::new(r"C:\folder1\folder2\");
-        db.folders().insert_folders(path).expect("test");
+        db.insert_folders(path).expect("test");
 
         // prefix are ignored
         assert!(
-            db.folders()
-                .has_folder(Utf8Path::new(r"folder1\folder2"))
+            db.has_folder(Utf8Path::new(r"folder1\folder2"))
                 .expect("test")
         );
-        assert!(
-            db.folders()
-                .has_folder(Utf8Path::new(r"folder1"))
-                .expect("test")
-        );
+        assert!(db.has_folder(Utf8Path::new(r"folder1")).expect("test"));
     }
 }

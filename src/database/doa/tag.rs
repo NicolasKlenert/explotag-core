@@ -15,81 +15,7 @@ use crate::{
     error::{DBError, TagManagerError},
 };
 
-// TODO: TagDAO should deref to Database. Instead of holding the database, we would love a direct translation (tags() -> basically as_TagDao())
-// TODO: to facilate that, we want a no cost conversion of the types basically....
-#[derive(Debug)]
-#[repr(transparent)]
-pub struct TagDAO<'a> {
-    conn: &'a Connection,
-}
-
-pub struct TagTAO<'a> {
-    tx: &'a mut rusqlite::Transaction<'a>,
-}
-
-impl<'conn> TagTAO<'conn> {
-    pub fn new(tx: &'conn mut rusqlite::Transaction<'conn>) -> Self {
-        TagTAO { tx }
-    }
-
-    pub fn as_ref(&self) -> &Transaction<'_> {
-        unsafe { &*(self as *const TagTAO as *const Transaction) }
-    }
-
-    pub fn as_mut(&mut self) -> &mut Transaction<'_> {
-        unsafe { &mut *(self as *mut TagTAO as *mut Transaction) }
-    }
-
-    pub fn create_tag(
-        &mut self,
-        name: &str,
-        payload_type: PayloadType,
-    ) -> Result<TagId, TagManagerError> {
-        let tag_id = self
-            .tx
-            .prepare("INSERT INTO tag (type, display) VALUES (?1, NULL)")
-            .unwrap()
-            .insert((payload_type,))
-            .map_err(|err| TagManagerError::DBError(err.into()))?;
-        let alias_id = self
-            .tx
-            .prepare("INSERT INTO tagalias (tagid, name) VALUES (?1, ?2)")
-            .unwrap()
-            .insert((tag_id, name))
-            .map_err(|err| match err {
-                rusqlite::Error::SqliteFailure(
-                    rusqlite::ffi::Error {
-                        code: ErrorCode::ConstraintViolation,
-                        extended_code: _,
-                    },
-                    _,
-                ) => TagManagerError::TagAlreadyExists(name.to_owned()),
-                err => TagManagerError::DBError(err.into()),
-            })?;
-        self.tx
-            .prepare("UPDATE tag SET display = ?1 WHERE id = ?2")
-            .unwrap()
-            .execute((alias_id, tag_id))
-            .map_err(|err| TagManagerError::DBError(err.into()))?;
-        Ok(tag_id.into())
-    }
-}
-
-impl<'conn> TagDAO<'conn> {
-    pub fn new(conn: &'conn Connection) -> Self {
-        TagDAO { conn }
-    }
-
-    pub fn as_ref(&self) -> &Database {
-        unsafe { &*(self as *const TagDAO as *const Database) }
-    }
-
-    pub fn transaction<'a>(&'a mut self) -> Result<TagTAO<'a>, DBError> {
-        Ok(TagTAO {
-            tx: self.conn.transaction()?,
-        })
-    }
-
+impl Database {
     pub fn create_tag(
         &mut self,
         name: &str,
@@ -97,7 +23,7 @@ impl<'conn> TagDAO<'conn> {
     ) -> Result<TagId, TagManagerError> {
         let mut tx = self.transaction()?;
         let id = tx.create_tag(name, payload_type)?;
-        tx.as_base().commit();
+        tx.commit();
         Ok(id)
     }
 
@@ -305,7 +231,43 @@ impl<'conn> TagDAO<'conn> {
     }
 }
 
-impl TagManager for TagDAO {
+impl<'conn> Transaction<'conn> {
+    pub fn create_tag(
+        &mut self,
+        name: &str,
+        payload_type: PayloadType,
+    ) -> Result<TagId, TagManagerError> {
+        let tag_id = self
+            .tx
+            .prepare("INSERT INTO tag (type, display) VALUES (?1, NULL)")
+            .unwrap()
+            .insert((payload_type,))
+            .map_err(|err| TagManagerError::DBError(err.into()))?;
+        let alias_id = self
+            .tx
+            .prepare("INSERT INTO tagalias (tagid, name) VALUES (?1, ?2)")
+            .unwrap()
+            .insert((tag_id, name))
+            .map_err(|err| match err {
+                rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error {
+                        code: ErrorCode::ConstraintViolation,
+                        extended_code: _,
+                    },
+                    _,
+                ) => TagManagerError::TagAlreadyExists(name.to_owned()),
+                err => TagManagerError::DBError(err.into()),
+            })?;
+        self.tx
+            .prepare("UPDATE tag SET display = ?1 WHERE id = ?2")
+            .unwrap()
+            .execute((alias_id, tag_id))
+            .map_err(|err| TagManagerError::DBError(err.into()))?;
+        Ok(tag_id.into())
+    }
+}
+
+impl TagManager for Database {
     fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         self.conn
             .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")
@@ -355,17 +317,17 @@ mod tests {
         let file2 = db
             .insert_fileid("file2", FileHash::from_raw("file2".as_bytes()), "file2")
             .expect("test");
-        let tag1 = db.tags().create_tag("tag1", PayloadType::None).unwrap();
-        let tag2 = db.tags().create_tag("tag2", PayloadType::Date).unwrap();
+        let tag1 = db.create_tag("tag1", PayloadType::None).unwrap();
+        let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
         let payload1 = Payload::None(NoPayload::new());
         let payload2 = Payload::Date(Date::new(2024, 1, 1).unwrap());
-        db.tags().add_tag(file1, tag1, &payload1).unwrap();
-        db.tags().add_tag(file2, tag2, &payload2).unwrap();
-        assert!(db.tags().has_tag(file1, tag1, &payload1));
-        assert!(db.tags().has_tag(file2, tag2, &payload2));
-        assert!(!db.tags().has_tag(file1, tag2, &payload2));
-        assert!(!db.tags().has_tag(file1, tag2, &payload1));
-        assert!(!db.tags().has_tag(file1, tag1, &payload2));
+        db.add_tag(file1, tag1, &payload1).unwrap();
+        db.add_tag(file2, tag2, &payload2).unwrap();
+        assert!(db.has_tag(file1, tag1, &payload1));
+        assert!(db.has_tag(file2, tag2, &payload2));
+        assert!(!db.has_tag(file1, tag2, &payload2));
+        assert!(!db.has_tag(file1, tag2, &payload1));
+        assert!(!db.has_tag(file1, tag1, &payload2));
     }
 
     #[test]
@@ -410,24 +372,24 @@ mod tests {
     #[test]
     fn test_database_create_tag() {
         let mut db = Database::dummy().unwrap();
-        test_tag_manager_create(&mut db.tags());
+        test_tag_manager_create(&mut db);
     }
 
     #[test]
     fn test_database_get_tag() {
         let mut db = Database::dummy().unwrap();
-        test_tag_manager_get(&mut db.tags());
+        test_tag_manager_get(&mut db);
     }
 
     #[test]
     fn test_database_get_or_create_tag() {
         let mut db = Database::dummy().unwrap();
-        test_tag_manager_get_or_create(&mut db.tags());
+        test_tag_manager_get_or_create(&mut db);
     }
 
     #[test]
     fn test_database_get_name_tag() {
         let mut db = Database::dummy().unwrap();
-        test_tag_manager_get_name(&mut db.tags());
+        test_tag_manager_get_name(&mut db);
     }
 }
