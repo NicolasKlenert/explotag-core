@@ -1,6 +1,7 @@
 use std::{fmt::Display, fs::File, io::Read, path::Path, str::FromStr};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+use camino::Utf8Path;
 use rusqlite::{
     ToSql,
     types::{FromSql, ToSqlOutput},
@@ -55,6 +56,11 @@ pub struct FileHash {
 
 impl FileHash {
     pub fn from_path(path: &Path) -> std::io::Result<Self> {
+        let mut file = File::open(path)?;
+        FileHash::from_reader(&mut file)
+    }
+
+    pub fn from_utf8_path(path: &Utf8Path) -> std::io::Result<Self> {
         let mut file = File::open(path)?;
         FileHash::from_reader(&mut file)
     }

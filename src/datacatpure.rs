@@ -527,8 +527,8 @@ impl DataCaptureRule {
     /**
      * Returns Some(Tagname, Payload) IFF capture rules matches
      */
-    pub fn extract(&self, path: &str) -> Result<Option<NamedTag>, DataCaptureRuleError> {
-        let Some(captures) = self.regex.captures(path) else {
+    pub fn extract(&self, path: impl AsRef<str>) -> Result<Option<NamedTag>, DataCaptureRuleError> {
+        let Some(captures) = self.regex.captures(path.as_ref()) else {
             return Ok(None);
         };
         let tagname = self.tagname.interpolate(&captures)?;

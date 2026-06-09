@@ -10,6 +10,8 @@ use super::{
     parser::{ParseError, query::QueryParser},
     tag::Payload,
 };
+use camino::Utf8Path;
+use camino::Utf8PathBuf;
 use explotag_macros::bind;
 use relation::Relation;
 
@@ -47,10 +49,6 @@ impl SortOption {
         Ok(())
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.tag == SortTag::None
-    }
-
     pub fn tag(&self) -> Option<(TagId, PayloadType)> {
         match self.tag {
             SortTag::None => None,
@@ -58,6 +56,20 @@ impl SortOption {
             SortTag::Tag(val) => Some(val),
         }
     }
+}
+
+#[derive(Debug, PartialEq, Default)]
+pub enum FolderInclusion {
+    #[default]
+    None,
+    Exact,
+    Inclusion,
+}
+
+#[derive(Debug, PartialEq, Default)]
+pub struct FolderOption {
+    folder: Utf8PathBuf,
+    inclusion: FolderInclusion,
 }
 
 /**
@@ -73,6 +85,7 @@ impl SortOption {
 pub struct Query {
     tags: Vec<QueryTagToken>,
     sort: SortOption,
+    folder: FolderOption,
     // TODO: have a folder mode -> only get files which have the correct folder-id (folder-ids represent the tree hierarchy we know and hate)
     // TODO: each file has a unique folder-id OR null (do we have null?)
     // TODO: when a file is given, we check its path --> we create folder-ids if necessary...
@@ -144,6 +157,7 @@ impl Query {
         Self {
             tags: iter.into_iter().collect(),
             sort: Default::default(),
+            folder: Default::default(),
             errors: Vec::new(),
         }
     }
@@ -267,6 +281,7 @@ impl Query {
         Self {
             tags: result,
             sort: self.sort,
+            folder: self.folder,
             errors: self.errors,
         }
     }
@@ -312,6 +327,7 @@ impl Query {
         Self {
             tags: stack,
             sort: self.sort,
+            folder: self.folder,
             errors: self.errors,
         }
     }
@@ -609,7 +625,7 @@ mod tests {
         // sort
         let query = Query::parse("datetag1")
             .sort("integertag1")
-            .resolve(&db)
+            .resolve(&db.tags())
             .normalize()
             .sqlable();
 
@@ -624,7 +640,7 @@ mod tests {
         // only sort, without query (missing payload -> last)
         let query = Query::parse("")
             .sort("integertag1")
-            .resolve(&db)
+            .resolve(&db.tags())
             .normalize()
             .sqlable();
 
@@ -641,7 +657,7 @@ mod tests {
         // sort date
         let query = Query::parse("datetag1")
             .sort("datetag1")
-            .resolve(&db)
+            .resolve(&db.tags())
             .normalize()
             .sqlable();
 
@@ -656,7 +672,7 @@ mod tests {
         // sort date ascending
         let query = Query::parse("datetag1")
             .sort_ascending("datetag1")
-            .resolve(&db)
+            .resolve(&db.tags())
             .normalize()
             .sqlable();
 
@@ -667,6 +683,26 @@ mod tests {
             .collect();
         let expected = ["file5", "file3", "file1", "file2", "file4"];
         assert_eq!(files, expected);
+    }
+
+    #[test]
+    fn test_query_folder() {
+        let mut db = Database::dummy().unwrap();
+        db.load_csv(test_file!("comprehensive_db.csv"))
+            .expect("should work");
+
+        // folder exact (TODO)
+        let query = Query::parse("datetag1")
+            .sort("integertag1")
+            .resolve(&db.tags())
+            .normalize()
+            .sqlable();
+
+        let files: Vec<String> = db
+            .query_raw(&query)
+            .into_iter()
+            .map(|item| item.name)
+            .collect();
     }
 
     #[test]

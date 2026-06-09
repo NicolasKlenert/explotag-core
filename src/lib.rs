@@ -5,10 +5,12 @@ pub mod database;
 pub mod datacatpure;
 pub mod datamanager;
 pub mod error;
+pub mod extensions;
 pub mod filemanager;
 mod list;
 pub mod mounts;
 pub mod row;
+pub mod vid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {}

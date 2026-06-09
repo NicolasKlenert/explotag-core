@@ -4,9 +4,6 @@ use subenum::subenum;
 
 use crate::database::tag::PayloadType;
 
-// TODO: create own DB Error
-// TODO: implement From<rusqlite::Error> to DB Error
-
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DBError {
     // currently we just use the display method of the error
@@ -82,6 +79,18 @@ impl From<DBError> for TagManagerError {
 impl From<DBError> for DataError {
     fn from(value: DBError) -> Self {
         DataError::DBError(value)
+    }
+}
+
+impl From<rusqlite::Error> for TagManagerError {
+    fn from(value: rusqlite::Error) -> Self {
+        TagManagerError::DBError(value.into())
+    }
+}
+
+impl From<rusqlite::Error> for DataError {
+    fn from(value: rusqlite::Error) -> Self {
+        DataError::DBError(value.into())
     }
 }
 

@@ -3,6 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use camino::{Utf8Path, Utf8PathBuf};
+
 use crate::{
     database::{
         Database,
@@ -52,7 +54,10 @@ impl FileCategory {
 #[serde(rename_all = "camelCase")]
 pub struct FileData {
     pub id: FileId,
+    // internal name (do we need such a thing?)
     pub name: String,
+    // folder path the image belongs to
+    pub folder: Utf8PathBuf,
     // the path to the image (inside the app)
     pub path: PathBuf,
     // catgeory of image (extracted from path)
@@ -131,11 +136,12 @@ pub struct ImportData {
 }
 
 impl FileData {
-    pub fn new(id: FileId, name: String, path: PathBuf) -> FileData {
+    pub fn new(id: FileId, name: String, folder: Utf8PathBuf, path: PathBuf) -> FileData {
         let category = FileCategory::from_path(&path);
         FileData {
             id,
             name,
+            folder,
             path,
             category,
             thumbnails: None,
@@ -229,12 +235,13 @@ impl DataManager {
      */
     pub fn take_file_with_rules(
         &mut self,
-        path: &Path,
+        path: &Utf8Path,
+        root: &Utf8Path,
         rules: &DataCaptureRules,
     ) -> Result<(FileData, ImportData), DataError> {
         // TODO: add the thumbnails and already exisiting tags to it!
         // WE DO NOT OVERWRITE EXISITING DATA! --> insead we have a special status for them in ImportData!
-        let (file, mut import) = self.take_file(path)?;
+        let (file, mut import) = self.take_file(path, root)?;
         // add tags corresponding to file paths (also we CAN check for file signatures: https://en.wikipedia.org/wiki/List_of_file_signatures)
         let tags = self.add_extracted_tags(file.id, path, rules)?;
         import.extracted_tags(tags);
@@ -246,28 +253,31 @@ impl DataManager {
      *
      * TODO: no thumbnail data is yet returned. Must be done.
      */
-    fn take_file(&self, path: &Path) -> Result<(FileData, ImportData), DataError> {
-        let hash = FileHash::from_path(path).map_err(DataError::IOError)?;
-        let modified = FileModified::from_path(path).map_err(DataError::IOError)?;
-        let ext_str = path.to_str().ok_or(DataError::FilepathInvalid)?;
+    fn take_file(
+        &mut self,
+        path: &Utf8Path,
+        root: &Utf8Path,
+    ) -> Result<(FileData, ImportData), DataError> {
+        let hash = FileHash::from_path(path.as_std_path()).map_err(DataError::IOError)?;
+        let modified = FileModified::from_path(path.as_std_path()).map_err(DataError::IOError)?;
+        // let ext_str = path.to_str().ok_or(DataError::FilepathInvalid)?;
         if let Some(data) = self.db.get_file_data(hash) {
             // check if files are the same
-            if !utils::compare_files(path, &data.path).map_err(DataError::IOError)? {
+            if !utils::compare_files(path.as_std_path(), &data.path).map_err(DataError::IOError)? {
                 return Err(DataError::HashCollision);
             }
             // add file path
-            self.db.add_filepath(data.id, ext_str, modified)?;
+            self.db.add_filepath(data.id, path, modified)?;
             // delete file (as it is a duplicate)
-            self.fm.delete_file(path);
+            self.fm.delete_file(path.as_std_path());
             Ok((data, ImportData::new(true)))
         } else {
             // move file
-            let db_path = self.fm.take_file(path, hash).map_err(convert)?;
-            let filename: String = path
-                .file_name()
-                .map(|os| os.to_str().unwrap_or("unnamed"))
-                .unwrap_or("unnamed")
-                .into();
+            let db_path = self
+                .fm
+                .take_file(path.as_std_path(), hash)
+                .map_err(convert)?;
+            let filename: String = path.file_name().unwrap_or("unnamed").into();
             // inserts file and path
             let fileid = self
                 .db
@@ -275,16 +285,21 @@ impl DataManager {
                     &filename,
                     hash,
                     db_path.to_str().ok_or(DataError::FilepathInvalid)?,
-                    ext_str,
+                    path,
                     modified,
                 )
                 // move file back
                 .inspect_err(|_| {
-                    utils::move_file(&db_path, path)
+                    utils::move_file(&db_path, path.as_std_path())
                         .expect("Database error and file could not be moved back!")
                 })?;
             Ok((
-                FileData::new(fileid, filename, db_path),
+                FileData::new(
+                    fileid,
+                    filename,
+                    path.strip_prefix(root).unwrap().to_owned(),
+                    db_path,
+                ),
                 ImportData::new(false),
             ))
         }
@@ -293,7 +308,7 @@ impl DataManager {
     fn add_extracted_tags(
         &mut self,
         id: FileId,
-        path: &Path,
+        path: &Utf8Path,
         rules: &DataCaptureRules,
     ) -> Result<Vec<TagExtractionData>, DataError> {
         let mut extractions = Vec::new();
@@ -312,12 +327,12 @@ impl DataManager {
     fn extract_to_db(
         &mut self,
         id: FileId,
-        path: &Path,
+        path: &Utf8Path,
         rule: &DataCaptureRule,
     ) -> Option<(NamedTag, TagExtractionDataStatus)> {
-        let Some(path) = path.to_str() else {
-            return Some((NamedTag::empty(), TagExtractionDataStatus::UnknownError));
-        };
+        // let Some(path) = path.to_str() else {
+        //     return Some((NamedTag::empty(), TagExtractionDataStatus::UnknownError));
+        // };
         let tag = match rule.extract(path) {
             Ok(Some(tag)) => tag,
             Ok(None) => return None,
@@ -325,6 +340,7 @@ impl DataManager {
         };
         let tag_id = match self
             .db
+            .tags()
             .resert_tagname(&tag.tagname, tag.payload.discriminant())
             .map_err(Into::<TagExtractionDataStatus>::into)
         {
@@ -333,6 +349,7 @@ impl DataManager {
         };
         let status = self
             .db
+            .tags()
             .add_tag(id, tag_id, &tag.payload)
             .map_err(Into::<TagExtractionDataStatus>::into)
             .err()
@@ -346,6 +363,7 @@ mod tests {
     use std::fs::File;
     use std::io::Write;
 
+    use camino::Utf8PathBuf;
     use tempfile::tempdir;
 
     use crate::datacatpure::DataCaptureRules;
@@ -355,14 +373,19 @@ mod tests {
     fn test_file_import() {
         let appdir = tempdir().expect("could not create temp dir");
         let filedir = tempdir().expect("could not create temp dir");
-        let filepath = filedir.path().join("temp_note.txt");
+        let filepath: Utf8PathBuf = filedir
+            .path()
+            .join("temp_note.txt")
+            .try_into()
+            .expect("test");
+        let root = Utf8PathBuf::new();
         let mut file = File::create(&filepath).expect("could not create file in filedir");
         writeln!(file, "Some content for tmp file!").expect("could not write into file");
         let mut dm = DataManager::open(appdir.path()).expect("could not create data manager");
         let rules = DataCaptureRules::default();
 
         let (file, import) = dm
-            .take_file_with_rules(&filepath, &rules)
+            .take_file_with_rules(&filepath, &root, &rules)
             .expect("take_file should not create an error");
 
         assert!(!import.duplicate);
