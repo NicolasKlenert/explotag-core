@@ -15,6 +15,7 @@ pub mod vid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {}
 
+#[cfg(test)]
 macro_rules! test_file {
     ($fname:expr) => {
         &std::path::PathBuf::from(concat!(
@@ -24,7 +25,35 @@ macro_rules! test_file {
         ))
     };
 }
+#[cfg(test)]
 pub(crate) use test_file;
+
+/// Creates an array of tuples of key = value pairs. Also values as casted to rusqlite::ToSqlOutput. Thus rusqlite::ToSql must be imported.
+///
+/// Example:
+/// sql_map!(name = "file1", parent = "path/to")
+/// is converted to:
+/// &[
+///     ("name", "file1".to_sql().unwrap()),
+///     ("parent", "path/to".to_sql().unwrap())
+/// ]
+#[cfg(test)]
+macro_rules! sql_map {
+    (
+        $($key:ident = $value:expr),* $(,)?
+    ) => {
+            &[
+                $(
+                    (
+                        stringify!($key),
+                        $value.to_sql().unwrap(),
+                    )
+                ),*
+            ]
+    };
+}
+#[cfg(test)]
+pub(crate) use sql_map;
 
 pub mod constants {
     /// Max bytes used in tagname as well as any enum-like string payload (e.g. creator)

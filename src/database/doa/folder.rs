@@ -1,29 +1,19 @@
 use camino::Utf8Path;
-use rusqlite::{Connection, Transaction};
 
-use crate::{database::Database, error::DataError, extensions::utf8_path_ext::Utf8PathExt};
+use crate::{
+    database::{Database, Transaction},
+    error::DataError,
+    extensions::utf8_path_ext::Utf8PathExt,
+};
 
 impl Database {
     /**
      * Create all folders in path. Path must be a directory.
      */
     pub fn insert_folders(&mut self, path: &Utf8Path) -> Result<(), DataError> {
-        let mut tx = self.conn.transaction()?;
-        for dir in path.trim_root().ancestors() {
-            if !dir.is_empty() {
-                Self::insert_folder(&mut tx, dir)?;
-            }
-        }
+        let mut tx = self.transaction()?;
+        tx.insert_folders(path)?;
         tx.commit()?;
-        Ok(())
-    }
-
-    fn insert_folder(tx: &mut Transaction, path: &Utf8Path) -> Result<(), DataError> {
-        let (parent, filename) = path.split_parent();
-        tx.prepare("INSERT INTO folder (name, parent) VALUES (?1, ?2)")
-            .unwrap()
-            .execute((filename, parent.map(|path| path.as_str())))
-            .map_err(|err: rusqlite::Error| DataError::DBError(err.into()))?;
         Ok(())
     }
 
@@ -34,6 +24,27 @@ impl Database {
             .unwrap()
             .exists((name, parent.map(|path| path.as_str())))
             .map_err(|err| DataError::DBError(err.into()))
+    }
+}
+
+impl<'conn> Transaction<'conn> {
+    pub fn insert_folders(&mut self, path: &Utf8Path) -> Result<(), DataError> {
+        for dir in path.trim_root().ancestors() {
+            if !dir.is_empty() {
+                self.insert_folder(dir)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn insert_folder(&mut self, path: &Utf8Path) -> Result<(), DataError> {
+        let (parent, filename) = path.split_parent();
+        self.tx
+            .prepare("INSERT INTO folder (name, parent) VALUES (?1, ?2)")
+            .unwrap()
+            .execute((filename, parent.map(|path| path.as_str())))
+            .map_err(|err: rusqlite::Error| DataError::DBError(err.into()))?;
+        Ok(())
     }
 }
 

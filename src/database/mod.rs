@@ -42,7 +42,9 @@ use statement::SqlStatement;
 use tag::{Payload, PayloadType, date::Date, none::NoPayload};
 // use log::kv::ToValue;
 pub use rusqlite::types::Type as SqlType;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{
+    Connection, OptionalExtension, fallible_streaming_iterator::FallibleStreamingIterator,
+};
 
 use crate::{
     bind::{Bind, Binder},
@@ -80,6 +82,10 @@ pub struct Transaction<'a> {
 impl<'a> Transaction<'a> {
     pub fn commit(self) -> Result<(), DBError> {
         Ok(self.tx.commit()?)
+    }
+
+    pub fn inner(&'a self) -> &'a rusqlite::Transaction<'a> {
+        &self.tx
     }
 }
 
@@ -162,10 +168,11 @@ impl Database {
                     .insert_fileid(filename, filehash, filepath)
                     .expect("Database Error");
                 created.push(id);
+                // add path
+                self.add_filepath(id, filepath, FileModified::from_unix_seconds(0u64))
+                    .expect("load csv");
                 id
             });
-            // TODO: add filepath
-            // self.add_filepath(id, path, modified);
             // check if tag exists, if not create
             let tagid = self.resert_tagname(tagname, payload.discriminant())?;
             // .map_err(|err| {
@@ -378,6 +385,40 @@ impl Database {
         }
     }
 
+    pub fn contains(
+        &self,
+        table: &str,
+        conditions: &[(&str, rusqlite::types::ToSqlOutput)],
+    ) -> Result<usize, DBError> {
+        let where_clause = conditions
+            .iter()
+            .map(|(key, _)| format!("{key} is ?"))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let sql = format!(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM {table}
+                WHERE {where_clause}
+            )"
+        );
+        let mut stmt = self.conn.prepare(&sql).unwrap();
+        let rows = stmt
+            .query(rusqlite::params_from_iter(
+                conditions.iter().map(|(_, val)| val),
+            ))
+            .unwrap();
+        rows.count().map_err(|err| err.into())
+    }
+
+    pub fn has(
+        &self,
+        table: &str,
+        conditions: &[(&str, rusqlite::types::ToSqlOutput)],
+    ) -> Result<bool, DBError> {
+        self.contains(table, conditions).map(|count| count > 0)
+    }
+
     // /**
     //  * Give all files in the given directory all tags given by insert. And give Schwori a kiss.
     //  */
@@ -499,17 +540,21 @@ impl Database {
     ) -> Result<(), DataError> {
         let (folder, filename) = Utf8Path::new(path.as_ref()).split_parent();
         // add folders
+        let mut tx = self.transaction()?;
         if let Some(folder) = folder {
-            self.insert_folders(folder).expect("load csv");
-            // TODO: here also, we must commit only AFTER all is done --> after self.conn --> we need tx --> DAO should take either connection or transaction
+            tx.insert_folders(folder).expect("load csv");
         }
 
-        self.conn
-            .prepare("INSERT INTO filepath (fileid, name, parent, modified) VALUES (?1,?2,?3,?4) ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid, modified = ?4")
+        // ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid, modified = ?4
+        tx.inner()
+            .prepare("INSERT INTO filepath (fileid, name, parent, modified) VALUES (?1,?2,?3,?4)")
             .unwrap()
             .execute((id, filename, folder.map(|utf| utf.as_str()), modified))
             .map(|_| ())
-            .map_err(|err| DataError::DBError(err.into()))
+            .map_err(|err| DataError::DBError(err.into()))?;
+
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn get_filehash(&self, id: FileId) -> Result<FileHash, DataError> {
@@ -590,8 +635,8 @@ impl Database {
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS filepath (
                 fileid      INTEGER NOT NULL,
-                name        TEXT,
-                parent      TEXT NOT NULL,
+                name        TEXT NOT NULL,
+                parent      TEXT,
                 modified    INTEGER NOT NULL,
                 FOREIGN KEY (fileid) REFERENCES file (id)
             )",
@@ -769,7 +814,8 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_file;
+    use crate::{sql_map, test_file};
+    use rusqlite::ToSql;
 
     // #[test]
     // fn database_creation() {
@@ -800,6 +846,25 @@ mod tests {
         assert!(
             db.contains_csv(test_file!("db.csv"))
                 .expect("Checking CSV should work")
+        );
+
+        // assert file path name
+        db.raw_sql("SELECT * FROM filepath");
+        assert!(
+            db.has("filepath", sql_map!(name = "file1", parent = "path/to"))
+                .unwrap()
+        );
+        assert!(
+            db.has("filepath", sql_map!(name = "file2", parent = "path2/to"))
+                .unwrap()
+        );
+        assert!(
+            db.has("filepath", sql_map!(name = "file2", parent = "path2/to"))
+                .unwrap()
+        );
+        assert!(
+            db.has("filepath", sql_map!(name = "file2", parent = "path2/to"))
+                .unwrap()
         );
     }
 
