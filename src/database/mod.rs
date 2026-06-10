@@ -849,21 +849,20 @@ mod tests {
         );
 
         // assert file path name
-        db.raw_sql("SELECT * FROM filepath");
         assert!(
-            db.has("filepath", sql_map!(name = "file1", parent = "path/to"))
+            db.has("filepath", sql_map! {name = "file1", parent = "path/to"})
                 .unwrap()
         );
         assert!(
-            db.has("filepath", sql_map!(name = "file2", parent = "path2/to"))
+            db.has("filepath", sql_map! {name = "file2", parent = "path2/to"})
                 .unwrap()
         );
         assert!(
-            db.has("filepath", sql_map!(name = "file2", parent = "path2/to"))
+            db.has("filepath", sql_map! {name = "file3", parent = "root"})
                 .unwrap()
         );
         assert!(
-            db.has("filepath", sql_map!(name = "file2", parent = "path2/to"))
+            db.has("filepath", sql_map! {name = "file4", parent = null})
                 .unwrap()
         );
     }

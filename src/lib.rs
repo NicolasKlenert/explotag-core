@@ -31,25 +31,34 @@ pub(crate) use test_file;
 /// Creates an array of tuples of key = value pairs. Also values as casted to rusqlite::ToSqlOutput. Thus rusqlite::ToSql must be imported.
 ///
 /// Example:
-/// sql_map!(name = "file1", parent = "path/to")
+/// sql_map!(name = "file1", parent = "path/to", optional = null)
 /// is converted to:
 /// &[
 ///     ("name", "file1".to_sql().unwrap()),
-///     ("parent", "path/to".to_sql().unwrap())
+///     ("parent", "path/to".to_sql().unwrap()),
+///     ("optional", ToSqlOutput::Owned(Value::Null)
 /// ]
 #[cfg(test)]
 macro_rules! sql_map {
     (
-        $($key:ident = $value:expr),* $(,)?
+        $($key:ident = $value:tt),* $(,)?
     ) => {
             &[
                 $(
                     (
                         stringify!($key),
-                        $value.to_sql().unwrap(),
+                        sql_map!(@value $value),
                     )
                 ),*
             ]
+    };
+
+    (@value null) => {
+        rusqlite::types::ToSqlOutput::Owned(rusqlite::types::Value::Null)
+    };
+
+    (@value $value:expr) => {
+        $value.to_sql().unwrap()
     };
 }
 #[cfg(test)]
