@@ -101,29 +101,35 @@ impl Database {
 }
 
 impl<'conn> Transaction<'conn> {
-    /// Create a new file entry
-    ///
-    /// TODO: check if hash already exists and if so return that information
+    /// Create a new file entry or return the id of the already existing one
     pub fn insert_fileid(
         &self,
         filename: impl AsRef<str>,
         filehash: FileHash,
         path: impl AsRef<str>,
     ) -> Result<InsertOutcome<FileId>, DataError> {
-        // Setting last row id is not available of now
-        // self.tx.set_last_insert_rowid(0);
-        // enforce an update (even if noop) for the returning statement
-        let id = self.tx
-            .prepare("INSERT INTO file (name, hash, path) VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET hash = excluded.hash RETURNING file.id")
+        // It is not possible with only one upsert operation, as to differentiate between inserted and duplicate, one needs to set last_row_id.
+        // This API is not accessible through rusqlite.
+        let res = self
+            .tx
+            .prepare(
+                "INSERT INTO file (name, hash, path) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            )
             .unwrap()
-            .query_row((filename.as_ref(), filehash, path.as_ref()), |row| row.get::<_,i64>("id"))
-            // .map(|val| val.into())
-            .map_err(|err| DataError::DBError(err.into()))?;
-        if self.tx.last_insert_rowid() == 0 {
-            Ok(InsertOutcome::Duplicate(id.into()))
-        } else {
-            Ok(InsertOutcome::Inserted(id.into()))
-        }
+            .insert((filename.as_ref(), filehash, path.as_ref()));
+
+        Ok(match res {
+            Ok(id) => InsertOutcome::Inserted(id.into()),
+            Err(rusqlite::Error::StatementChangedRows(0)) => {
+                let id: i64 = self.tx.query_row(
+                    "SELECT id FROM file WHERE hash = ?1",
+                    [filehash],
+                    |row| row.get(0),
+                )?;
+                InsertOutcome::Duplicate(id.into())
+            }
+            Err(e) => return Err(e.into()),
+        })
     }
 }
 
@@ -148,10 +154,14 @@ mod tests {
             .unwrap();
         tx.commit().unwrap();
 
-        dbg!(file2);
         assert!(matches!(file1, InsertOutcome::Inserted(_)));
         assert!(matches!(file2, InsertOutcome::Duplicate(_)));
         assert_eq!(file1.value(), file2.value());
+    }
+
+    #[test]
+    fn test_database_insert_file() {
+        todo!("Check behaviour when inserting two files and their paths");
     }
 
     #[test]
