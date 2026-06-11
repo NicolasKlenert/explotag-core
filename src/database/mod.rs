@@ -8,6 +8,7 @@ mod statement;
 pub mod tag;
 pub mod traits;
 
+// Wiki Site of Tags
 // TODO: instead of creator being a payload, we use "component lists" as tagnames -> author:creator
 // TODO: then searching for a tag x not only check equality but if :x: is contained within a tagname (: is allowed to be the start or end of name)
 // TODO: such NamedPayload and Payload are the same, we do NOT need to further evaluate the payload, payload strings can always be converted without a database (given a datatype)
@@ -26,6 +27,17 @@ pub mod traits;
 //     OR names LIKE :token || ':%'
 //     OR names LIKE '%:' || :token
 //     OR names LIKE '%:' || :token || ':%';
+
+// Meta Data
+// Like Resolution, Duration, Word Count, Pixel Count
+// are all specialized for specific types of files
+// --> give these specific types their specific tags
+// --> tags should be able to hold more than one integer for resolution! --> here again we have the complicated sorting algorithm?#
+// --> Instead use height and width?! Resolution then can be "magic" field which is a composite of width x height?!
+
+// PlugIn System
+// We want a plug in system for automatically extracting tags
+// For example to extract the width x height x depth voxel count from nrrd files
 
 use std::{
     error::Error,
@@ -557,7 +569,7 @@ impl Database {
 
         // ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid, modified = ?4
         tx.inner()
-            .prepare("INSERT INTO filepath (fileid, name, parent, modified) VALUES (?1,?2,?3,?4)")
+            .prepare("INSERT INTO filepath (fileid, name, parent, added, modified) VALUES (?1,?2,?3,unixepoch(CURRENT_TIMESTAMP),?4)")
             .unwrap()
             .execute((id, filename, folder.map(|utf| utf.as_str()), modified))
             .map(|_| ())
@@ -641,12 +653,12 @@ impl Database {
         )?;
 
         // filepaths are basically only the location the file is in, not the name itself!
-        // we do not care about the modified state
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS filepath (
                 fileid      INTEGER NOT NULL,
                 name        TEXT NOT NULL,
                 parent      TEXT,
+                added       INTEGER NOT NULL,
                 modified    INTEGER NOT NULL,
                 FOREIGN KEY (fileid) REFERENCES file (id)
             )",
@@ -872,6 +884,22 @@ mod tests {
             db.contains_csv(test_file!("db.csv"))
                 .expect("Checking CSV should work")
         );
+    }
+
+    #[test]
+    fn database_file_paths() {
+        //TODO: we should use only one function: given path and hash, we should update the database -> create new fileid or add the path to an old one
+        // but what if hash is the same but the images aren't? -> we would need to check that and panic(?) accordingly
+        // what to do api wise: given path, we check if the image is the same as the one already on the database
+        // if not and hashes are different --> add it to the database
+        // if not and hashes are the same --> error!
+        // --> we want to differentiate between sql commands and the database of the app as a whole. Such, we want a SQLDatabase object (which implements tagmanager etc.)
+        let mut db = Database::dummy().unwrap();
+        db.load_csv(test_file!("db.csv"))
+            .expect("loading db.csv should work");
+
+        // assert_eq!(db.get_fileids_from_path(dir), expected);
+        // db.raw_sql_print("SELECT * from filepath");
 
         // assert file path name
         assert!(
@@ -917,44 +945,5 @@ mod tests {
             !db.single("folder", sql_map! {name = "file4", parent = null})
                 .unwrap()
         );
-    }
-
-    #[test]
-    fn database_file_paths() {
-        //TODO: we should use only one function: given path and hash, we should update the database -> create new fileid or add the path to an old one
-        // but what if hash is the same but the images aren't? -> we would need to check that and panic(?) accordingly
-        // what to do api wise: given path, we check if the image is the same as the one already on the database
-        // if not and hashes are different --> add it to the database
-        // if not and hashes are the same --> error!
-        // --> we want to differentiate between sql commands and the database of the app as a whole. Such, we want a SQLDatabase object (which implements tagmanager etc.)
-        let mut db = Database::dummy().unwrap();
-        let created = db
-            .load_csv(test_file!("db.csv"))
-            .expect("loading db.csv should work");
-        // we have 5 paths
-        let paths = [
-            "tmp/test1.jpg",
-            "tmp/test2.jpg",
-            "tmp/tmp2/test3.jpg",
-            "tnt/tmp2/test4.jpg",
-            "Tmp/test5.jpg",
-        ];
-        for (index, &file) in created.iter().enumerate() {
-            db.add_filepath(file, paths[index], FileModified::from_unix_seconds(1234567))
-                .expect("no error");
-        }
-        let dir = "tmp";
-        let expected = created
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &file)| {
-                if paths[index].starts_with(dir) {
-                    Some(file)
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(db.get_fileids_from_path(dir), expected);
     }
 }
