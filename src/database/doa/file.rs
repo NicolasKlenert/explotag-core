@@ -20,6 +20,7 @@ use crate::{
 };
 
 impl Database {
+    #[deprecated]
     pub fn insert_file(
         &mut self,
         filename: impl AsRef<str>,
@@ -101,6 +102,23 @@ impl Database {
 }
 
 impl<'conn> Transaction<'conn> {
+    pub fn insert_file(
+        &self,
+        filename: impl AsRef<str>,
+        filehash: FileHash,
+        db_path: impl AsRef<str>,
+        ext_path: impl AsRef<str>,
+        modified: FileModified,
+    ) -> Result<InsertOutcome<FileId>, DataError> {
+        let ext_path = Utf8Path::new(&ext_path);
+        let id = self.insert_fileid(filename, filehash, db_path)?;
+        if let Some(folder) = ext_path.parent() {
+            self.insert_folders(folder)?;
+        }
+        self.insert_file_path(*id.value(), ext_path, modified)?;
+        Ok(id)
+    }
+
     /// Create a new file entry or return the id of the already existing one
     pub fn insert_fileid(
         &self,

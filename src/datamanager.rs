@@ -9,11 +9,11 @@ use crate::{
     database::{
         Database,
         file::{FileHash, FileModified},
-        ids::FileId,
+        ids::{FileId, InsertOutcome},
         tag::NamedTag,
     },
     datacatpure::{DataCaptureRule, DataCaptureRuleError, DataCaptureRules},
-    error::{DataError, TagManagerError},
+    error::{DataError, FileManagerError, TagManagerError},
     filemanager::{FileManager, utils},
 };
 
@@ -260,48 +260,44 @@ impl DataManager {
     ) -> Result<(FileData, ImportData), DataError> {
         let hash = FileHash::from_path(path.as_std_path()).map_err(DataError::IOError)?;
         let modified = FileModified::from_path(path.as_std_path()).map_err(DataError::IOError)?;
-        // let ext_str = path.to_str().ok_or(DataError::FilepathInvalid)?;
-        if let Some(data) = self.db.get_file_data(hash) {
-            // check if files are the same
-            if !utils::compare_files(path.as_std_path(), data.path.as_std_path())
-                .map_err(DataError::IOError)?
-            {
-                return Err(DataError::HashCollision);
+        let tx = self.db.transaction()?;
+
+        let db_path = self.fm.db_path(path.as_std_path(), hash);
+        let filename = path.file_name().unwrap_or("unnamed");
+
+        let (id, duplicate) = match tx.insert_file(
+            filename,
+            hash,
+            &db_path,
+            path.strip_prefix(root).unwrap(),
+            modified,
+        )? {
+            InsertOutcome::Inserted(id) => {
+                // move file
+                utils::move_file(path.as_std_path(), db_path.as_std_path())
+                    .map_err(FileManagerError::IOError)?;
+                // TODO: create thumbnail
+                (id, false)
             }
-            // add file path
-            self.db.add_filepath(data.id, path, modified)?;
-            // delete file (as it is a duplicate)
-            self.fm.delete_file(path.as_std_path());
-            Ok((data, ImportData::new(true)))
-        } else {
-            // TODO: must be an transaction!
-            // move file
-            let db_path = self
-                .fm
-                .take_file(path.as_std_path(), hash)
-                .map_err(convert)?;
-            let filename: String = path.file_name().unwrap_or("unnamed").into();
-            // inserts file and path
-            let fileid = self
-                .db
-                .insert_file(
-                    &filename,
-                    hash,
-                    db_path.as_str(),
-                    path.strip_prefix(root).unwrap(),
-                    modified,
-                )
-                // move file back
-                .inspect_err(|_| {
-                    utils::move_file(db_path.as_std_path(), path.as_std_path())
-                        .expect("Database error and file could not be moved back!")
-                })?
-                .as_value();
-            Ok((
-                FileData::new(fileid, filename, db_path),
-                ImportData::new(false),
-            ))
-        }
+            InsertOutcome::Duplicate(id) => {
+                // check if files are the same
+                if !utils::compare_files(path.as_std_path(), db_path.as_std_path())
+                    .map_err(DataError::IOError)?
+                {
+                    return Err(DataError::HashCollision);
+                }
+                // delete file (as it is a duplicate)
+                self.fm.delete_file(path.as_std_path());
+                (id, true)
+            }
+        };
+
+        tx.commit()?;
+        // TODO: add path to thumbnail
+        Ok((
+            FileData::new(id, filename.to_owned(), db_path),
+            ImportData::new(duplicate),
+        ))
     }
 
     fn add_extracted_tags(
@@ -363,32 +359,58 @@ mod tests {
     use camino::Utf8PathBuf;
     use tempfile::tempdir;
 
-    use crate::datacatpure::DataCaptureRules;
     use crate::datamanager::DataManager;
 
     #[test]
-    fn test_file_import() {
+    fn test_take_file() {
         let appdir = tempdir().expect("could not create temp dir");
         let filedir = tempdir().expect("could not create temp dir");
+        let mut dm = DataManager::open(appdir.path().try_into().unwrap())
+            .expect("could not create data manager");
+        let root = Utf8PathBuf::new();
+
+        // file 1
         let filepath: Utf8PathBuf = filedir
             .path()
             .join("temp_note.txt")
             .try_into()
             .expect("test");
-        let root = Utf8PathBuf::new();
         let mut file = File::create(&filepath).expect("could not create file in filedir");
         writeln!(file, "Some content for tmp file!").expect("could not write into file");
-        let mut dm = DataManager::open(appdir.path().try_into().unwrap())
-            .expect("could not create data manager");
-        let rules = DataCaptureRules::default();
-
         let (file, import) = dm
-            .take_file_with_rules(&filepath, &root, &rules)
+            .take_file(&filepath, &root)
             .expect("take_file should not create an error");
 
         assert!(!import.duplicate);
         assert!(file.path.exists());
         assert!(import.extracted_tags.is_empty());
+
+        // file 2
+        let filepath2: Utf8PathBuf = filedir
+            .path()
+            .join("temp_note2.txt")
+            .try_into()
+            .expect("test");
+        let mut file2 = File::create(&filepath2).expect("could not create file");
+        writeln!(file2, "Some content for tmp file 2!").expect("could not write into file");
+        let (file2, import2) = dm.take_file(&filepath2, &root).unwrap();
+
+        assert!(!import2.duplicate);
+        assert!(file2.path.exists());
+
+        // duplicate file
+        let filepath3: Utf8PathBuf = filedir
+            .path()
+            .join("temp_note3.txt")
+            .try_into()
+            .expect("test");
+        let mut file3 = File::create(&filepath3).expect("could not create file in filedir");
+        writeln!(file3, "Some content for tmp file!").expect("could not write into file");
+        let (file3, import3) = dm.take_file(&filepath3, &root).unwrap();
+
+        assert!(import3.duplicate);
+        assert!(file3.path.exists());
+        assert_eq!(file.path, file3.path);
 
         dm.close();
         filedir.close().expect("could not destroy temp directory!");
