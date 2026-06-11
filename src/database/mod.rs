@@ -377,15 +377,20 @@ impl Database {
     }
 
     /// just for testing purpose!
-    pub fn raw_sql(&self, sql: &str) {
+    pub fn raw_sql_print(&self, sql: &str) {
         let mut stmt = self.conn.prepare(sql).expect("error in sql");
         let mut rows = stmt.query([]).expect("error when binding");
+        let mut count = 0;
         while let Ok(Some(row)) = rows.next() {
             println!("{:?}", row);
+            count += 1;
+        }
+        if count == 0 {
+            println!("No row found for {sql}");
         }
     }
 
-    pub fn contains(
+    pub fn count(
         &self,
         table: &str,
         conditions: &[(&str, rusqlite::types::ToSqlOutput)],
@@ -396,11 +401,9 @@ impl Database {
             .collect::<Vec<_>>()
             .join(" AND ");
         let sql = format!(
-            "SELECT EXISTS(
-                SELECT 1
-                FROM {table}
-                WHERE {where_clause}
-            )"
+            "SELECT *
+             FROM {table}
+             WHERE {where_clause}"
         );
         let mut stmt = self.conn.prepare(&sql).unwrap();
         let rows = stmt
@@ -416,7 +419,15 @@ impl Database {
         table: &str,
         conditions: &[(&str, rusqlite::types::ToSqlOutput)],
     ) -> Result<bool, DBError> {
-        self.contains(table, conditions).map(|count| count > 0)
+        self.count(table, conditions).map(|count| count > 0)
+    }
+
+    pub fn single(
+        &self,
+        table: &str,
+        conditions: &[(&str, rusqlite::types::ToSqlOutput)],
+    ) -> Result<bool, DBError> {
+        self.count(table, conditions).map(|count| count == 1)
     }
 
     // /**
@@ -647,9 +658,24 @@ impl Database {
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS folder (
                 id          INTEGER PRIMARY KEY,
-                name        TEXT,
+                name        TEXT NOT NULL,
                 parent      TEXT
             )",
+            (),
+        )?;
+        // partial unique indixes
+        self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_folder_root
+                ON folder(name)
+                WHERE parent IS NULL;
+            ",
+            (),
+        )?;
+        self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_folder_child
+                ON folder(name, parent)
+                WHERE parent IS NOT NULL;
+            ",
             (),
         )?;
 
@@ -850,19 +876,46 @@ mod tests {
 
         // assert file path name
         assert!(
-            db.has("filepath", sql_map! {name = "file1", parent = "path/to"})
+            db.single("filepath", sql_map! {name = "file1", parent = "path/to"})
                 .unwrap()
         );
         assert!(
-            db.has("filepath", sql_map! {name = "file2", parent = "path2/to"})
+            db.single("filepath", sql_map! {name = "file2", parent = "path2/to"})
                 .unwrap()
         );
         assert!(
-            db.has("filepath", sql_map! {name = "file3", parent = "root"})
+            db.single("filepath", sql_map! {name = "file3", parent = "root"})
                 .unwrap()
         );
         assert!(
-            db.has("filepath", sql_map! {name = "file4", parent = null})
+            db.single("filepath", sql_map! {name = "file4", parent = null})
+                .unwrap()
+        );
+        assert!(
+            !db.single("filepath", sql_map! {name = "root", parent = null})
+                .unwrap()
+        );
+
+        // assert folders
+        assert!(
+            db.single("folder", sql_map! {name = "to", parent = "path"})
+                .unwrap()
+        );
+        assert!(
+            db.single("folder", sql_map! {name = "to", parent = "path2"})
+                .unwrap()
+        );
+        assert_eq!(db.count("folder", sql_map! {name = "to"}).unwrap(), 2);
+        assert!(
+            db.single("folder", sql_map! {name = "root", parent = null})
+                .unwrap()
+        );
+        assert!(
+            db.single("folder", sql_map! {name = "path", parent = null})
+                .unwrap()
+        );
+        assert!(
+            !db.single("folder", sql_map! {name = "file4", parent = null})
                 .unwrap()
         );
     }

@@ -40,7 +40,7 @@ impl<'conn> Transaction<'conn> {
     fn insert_folder(&mut self, path: &Utf8Path) -> Result<(), DataError> {
         let (parent, filename) = path.split_parent();
         self.tx
-            .prepare("INSERT INTO folder (name, parent) VALUES (?1, ?2)")
+            .prepare("INSERT INTO folder (name, parent) VALUES (?1, ?2) ON CONFLICT DO NOTHING")
             .unwrap()
             .execute((filename, parent.map(|path| path.as_str())))
             .map_err(|err: rusqlite::Error| DataError::DBError(err.into()))?;
