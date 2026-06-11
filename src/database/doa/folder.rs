@@ -1,7 +1,11 @@
 use camino::Utf8Path;
 
 use crate::{
-    database::{Database, Transaction},
+    database::{
+        Database, Transaction,
+        file::{FileHash, FileModified},
+        ids::{FileId, InsertOutcome},
+    },
     error::DataError,
     extensions::utf8_path_ext::Utf8PathExt,
 };
@@ -11,7 +15,7 @@ impl Database {
      * Create all folders in path. Path must be a directory.
      */
     pub fn insert_folders(&mut self, path: &Utf8Path) -> Result<(), DataError> {
-        let mut tx = self.transaction()?;
+        let tx = self.transaction()?;
         tx.insert_folders(path)?;
         tx.commit()?;
         Ok(())
@@ -28,7 +32,24 @@ impl Database {
 }
 
 impl<'conn> Transaction<'conn> {
-    pub fn insert_folders(&mut self, path: &Utf8Path) -> Result<(), DataError> {
+    /// Upsert filepath entry
+    pub fn insert_file_path(
+        &self,
+        id: FileId,
+        path: impl AsRef<str>,
+        modified: FileModified,
+    ) -> Result<(), DataError> {
+        let (folder, filename) = Utf8Path::new(path.as_ref()).split_parent();
+        // ON CONFLICT(path) DO UPDATE SET fileid = excluded.fileid, modified = ?4
+        self.tx
+            .prepare("INSERT INTO filepath (fileid, name, parent, added, modified) VALUES (?1,?2,?3,unixepoch(CURRENT_TIMESTAMP),?4)")
+            .unwrap()
+            .insert((id, filename, folder.map(|utf| utf.as_str()), modified))
+            .map(|_| ())
+            .map_err(|err| DataError::DBError(err.into()))
+    }
+
+    pub fn insert_folders(&self, path: &Utf8Path) -> Result<(), DataError> {
         for dir in path.trim_root().ancestors() {
             if !dir.is_empty() {
                 self.insert_folder(dir)?;
@@ -37,12 +58,12 @@ impl<'conn> Transaction<'conn> {
         Ok(())
     }
 
-    fn insert_folder(&mut self, path: &Utf8Path) -> Result<(), DataError> {
+    fn insert_folder(&self, path: &Utf8Path) -> Result<(), DataError> {
         let (parent, filename) = path.split_parent();
         self.tx
             .prepare("INSERT INTO folder (name, parent) VALUES (?1, ?2) ON CONFLICT DO NOTHING")
             .unwrap()
-            .execute((filename, parent.map(|path| path.as_str())))
+            .insert((filename, parent.map(|path| path.as_str())))
             .map_err(|err: rusqlite::Error| DataError::DBError(err.into()))?;
         Ok(())
     }

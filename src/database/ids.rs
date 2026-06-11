@@ -98,6 +98,28 @@ impl From<&TagId> for rusqlite::types::ValueRef<'_> {
     }
 }
 
+#[derive(Debug, Copy, Clone)]
+pub enum InsertOutcome<T> {
+    Inserted(T),
+    Duplicate(T),
+}
+
+impl<T> InsertOutcome<T> {
+    pub fn as_value(self) -> T {
+        match self {
+            InsertOutcome::Inserted(val) => val,
+            InsertOutcome::Duplicate(val) => val,
+        }
+    }
+
+    pub fn value(&self) -> &T {
+        match self {
+            InsertOutcome::Inserted(val) => val,
+            InsertOutcome::Duplicate(val) => val,
+        }
+    }
+}
+
 #[derive(
     Debug, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, explotag_macros::Bind,
 )]

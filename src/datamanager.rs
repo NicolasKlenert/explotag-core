@@ -54,15 +54,15 @@ impl FileCategory {
 #[serde(rename_all = "camelCase")]
 pub struct FileData {
     pub id: FileId,
-    // internal name (do we need such a thing?)
+    /// internal name (do we need such a thing?)
     pub name: String,
     // folder path the image belongs to --> this is not unique for a file, so don't do that
     // pub folder: Utf8PathBuf,
-    // the path to the image (inside the app)
+    /// the path to the image (inside the app)
     pub path: Utf8PathBuf,
-    // catgeory of image (extracted from path)
+    /// catgeory of image (extracted from path)
     pub category: FileCategory,
-    // available thumbnails
+    /// available thumbnails
     pub thumbnails: Option<Utf8PathBuf>,
 }
 
@@ -232,6 +232,7 @@ impl DataManager {
     /**
      * Add the file to the manager. This also includes all necessary things like thumbnails.
      */
+    #[deprecated]
     pub fn take_file_with_rules(
         &mut self,
         path: &Utf8Path,
@@ -294,7 +295,8 @@ impl DataManager {
                 .inspect_err(|_| {
                     utils::move_file(db_path.as_std_path(), path.as_std_path())
                         .expect("Database error and file could not be moved back!")
-                })?;
+                })?
+                .as_value();
             Ok((
                 FileData::new(fileid, filename, db_path),
                 ImportData::new(false),

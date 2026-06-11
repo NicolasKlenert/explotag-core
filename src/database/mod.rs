@@ -176,9 +176,12 @@ impl Database {
             let (_, filename) = Utf8Path::new(filepath).split_parent();
             // TODO: use upsert
             let fileid = self.get_fileid(filehash).unwrap_or_else(|| {
-                let id = self
+                let tx = self.transaction().unwrap();
+                let id = tx
                     .insert_fileid(filename, filehash, filepath)
-                    .expect("Database Error");
+                    .expect("Database Error")
+                    .as_value();
+                tx.commit().unwrap();
                 created.push(id);
                 // add path
                 self.add_filepath(id, filepath, FileModified::from_unix_seconds(0u64))
@@ -500,60 +503,23 @@ impl Database {
             .collect()
     }
 
-    /** Create a new file entry. */
-    fn insert_fileid(
-        &self,
-        filename: impl AsRef<str>,
-        filehash: FileHash,
-        path: impl AsRef<str>,
-    ) -> Result<FileId, DataError> {
-        self.conn
-            .prepare("INSERT INTO file (name, hash, path) VALUES (?1, ?2, ?3)")
-            .unwrap()
-            .insert((filename.as_ref(), filehash, path.as_ref()))
-            .map(|val| val.into())
-            .map_err(|err| DataError::DBError(err.into()))
-    }
-
-    pub fn insert_file(
-        &mut self,
-        filename: impl AsRef<str>,
-        filehash: FileHash,
-        db_path: impl AsRef<str>,
-        ext_path: impl AsRef<str>,
-        modified: FileModified,
-    ) -> Result<FileId, DataError> {
-        todo!("Transactions must be used");
-        self.conn
-            .execute("BEGIN", ())
-            .map_err(|err| DataError::DBError(err.into()))?;
-        let res = self
-            .insert_file_unsafe(filename, filehash, db_path, ext_path, modified)
-            .inspect_err(|_| {
-                self.conn
-                    .execute("ROLLBACK", ())
-                    .expect("Error in ROLLBACK");
-            })?;
-        self.conn
-            .execute("COMMIT", ())
-            .map_err(|err| DataError::DBError(err.into()))?;
-        Ok(res)
-    }
-
-    fn insert_file_unsafe(
-        &mut self,
-        filename: impl AsRef<str>,
-        filehash: FileHash,
-        db_path: impl AsRef<str>,
-        ext_path: impl AsRef<str>,
-        modified: FileModified,
-    ) -> Result<FileId, DataError> {
-        let id = self.insert_fileid(filename, filehash, db_path)?;
-        self.add_filepath(id, ext_path, modified).unwrap();
-        Ok(id)
-    }
+    // /** Create a new file entry. */
+    // fn insert_fileid(
+    //     &self,
+    //     filename: impl AsRef<str>,
+    //     filehash: FileHash,
+    //     path: impl AsRef<str>,
+    // ) -> Result<FileId, DataError> {
+    //     self.conn
+    //         .prepare("INSERT INTO file (name, hash, path) VALUES (?1, ?2, ?3)")
+    //         .unwrap()
+    //         .insert((filename.as_ref(), filehash, path.as_ref()))
+    //         .map(|val| val.into())
+    //         .map_err(|err| DataError::DBError(err.into()))
+    // }
 
     /** Upsert fileid given unique path */
+    #[deprecated]
     pub fn add_filepath<P: AsRef<str>>(
         &mut self,
         id: FileId,

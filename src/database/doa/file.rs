@@ -1,23 +1,44 @@
+use camino::Utf8Path;
 use explotag_macros::bind;
-use rusqlite::{Connection, OptionalExtension, fallible_iterator::FallibleIterator};
+use rusqlite::{OptionalExtension, fallible_iterator::FallibleIterator};
 use std::path::Path;
 
 use crate::{
     database::{
-        Binder, Database,
+        Binder, Database, Transaction,
         column::ToSqlInsertionParam,
-        file::FileHash,
-        ids::{FileId, TagId},
+        file::{FileHash, FileModified},
+        ids::{FileId, InsertOutcome, TagId},
         statement::SqlStatement,
         tag::{
             Payload, Tag, date::Date, integer::Integer, none::NoPayload, score::Score,
             stringcontainer::StringContainer,
         },
     },
+    error::DataError,
     row::FromRow,
 };
 
 impl Database {
+    pub fn insert_file(
+        &mut self,
+        filename: impl AsRef<str>,
+        filehash: FileHash,
+        db_path: impl AsRef<str>,
+        ext_path: impl AsRef<str>,
+        modified: FileModified,
+    ) -> Result<InsertOutcome<FileId>, DataError> {
+        let ext_path = Utf8Path::new(&ext_path);
+        let tx = self.transaction()?;
+        let id = tx.insert_fileid(filename, filehash, db_path)?;
+        if let Some(folder) = ext_path.parent() {
+            tx.insert_folders(folder)?;
+        }
+        tx.insert_file_path(*id.value(), ext_path, modified)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
     /// PERF: should not be used as the hash must be calculated from the file
     pub fn get_tags_of_file(&self, file: &Path) -> Option<Vec<Tag>> {
         let Ok(filehash) = FileHash::from_path(file) else {
@@ -52,7 +73,7 @@ impl Database {
                 "SELECT tagid, {#T::names()} from {#T::TABLE} WHERE fileid={&file}"
             ),
         };
-        println!("{:?}", sql);
+        // println!("{:?}", sql);
         let mut stmt = sql.stmt(&self.conn).unwrap();
 
         let results = sql
@@ -79,6 +100,33 @@ impl Database {
     }
 }
 
+impl<'conn> Transaction<'conn> {
+    /// Create a new file entry
+    ///
+    /// TODO: check if hash already exists and if so return that information
+    pub fn insert_fileid(
+        &self,
+        filename: impl AsRef<str>,
+        filehash: FileHash,
+        path: impl AsRef<str>,
+    ) -> Result<InsertOutcome<FileId>, DataError> {
+        // Setting last row id is not available of now
+        // self.tx.set_last_insert_rowid(0);
+        // enforce an update (even if noop) for the returning statement
+        let id = self.tx
+            .prepare("INSERT INTO file (name, hash, path) VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET hash = excluded.hash RETURNING file.id")
+            .unwrap()
+            .query_row((filename.as_ref(), filehash, path.as_ref()), |row| row.get::<_,i64>("id"))
+            // .map(|val| val.into())
+            .map_err(|err| DataError::DBError(err.into()))?;
+        if self.tx.last_insert_rowid() == 0 {
+            Ok(InsertOutcome::Duplicate(id.into()))
+        } else {
+            Ok(InsertOutcome::Inserted(id.into()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,11 +137,32 @@ mod tests {
     use crate::database::tag::{PayloadType, Tag};
 
     #[test]
-    fn database_fileids() {
+    fn test_database_insert_fileid() {
         let mut db = Database::dummy().expect("Error while creating DB");
-        let fileid = db
+        let tx = db.transaction().unwrap();
+        let file1 = tx
             .insert_fileid("filename", FileHash::from_value(0u128), "dummy")
             .expect("should work");
+        let file2 = tx
+            .insert_fileid("filename2", FileHash::from_value(0u128), "dummy")
+            .unwrap();
+        tx.commit().unwrap();
+
+        dbg!(file2);
+        assert!(matches!(file1, InsertOutcome::Inserted(_)));
+        assert!(matches!(file2, InsertOutcome::Duplicate(_)));
+        assert_eq!(file1.value(), file2.value());
+    }
+
+    #[test]
+    fn database_get_fileids() {
+        let mut db = Database::dummy().expect("Error while creating DB");
+        let tx = db.transaction().unwrap();
+        let fileid = tx
+            .insert_fileid("filename", FileHash::from_value(0u128), "dummy")
+            .expect("should work")
+            .as_value();
+        tx.commit().unwrap();
 
         assert_eq!(db.get_fileid(FileHash::from_value(0u128)), Some(fileid));
         assert_eq!(db.get_fileid(FileHash::from_value(1u128)), None);
@@ -102,15 +171,20 @@ mod tests {
     #[test]
     fn database_get_tags() {
         let mut db = Database::dummy().unwrap();
-        let file1 = db
+        let tx = db.transaction().unwrap();
+        let file1 = tx
             .insert_fileid("file1", FileHash::from_raw("file1".as_bytes()), "file1")
-            .expect("test");
+            .expect("test")
+            .as_value();
+        tx.commit().unwrap();
+
         let tag1 = db.create_tag("tag1", PayloadType::None).unwrap();
         let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
         let payload1 = Payload::None(NoPayload::new());
         let payload2 = Payload::Date(Date::new(2024, 1, 1).unwrap());
         db.add_tag(file1, tag1, &payload1).unwrap();
         db.add_tag(file1, tag2, &payload2).unwrap();
+
         assert_eq!(
             db.get_all_tags(file1),
             vec![

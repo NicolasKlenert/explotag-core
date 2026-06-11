@@ -311,12 +311,17 @@ mod tests {
     #[test]
     fn database_add_tag() {
         let mut db = Database::dummy().unwrap();
-        let file1 = db
+        let tx = db.transaction().unwrap();
+        let file1 = tx
             .insert_fileid("file1", FileHash::from_raw("file1".as_bytes()), "file1")
-            .expect("test");
-        let file2 = db
+            .expect("test")
+            .as_value();
+        let file2 = tx
             .insert_fileid("file2", FileHash::from_raw("file2".as_bytes()), "file2")
-            .expect("test");
+            .expect("test")
+            .as_value();
+        tx.commit();
+
         let tag1 = db.create_tag("tag1", PayloadType::None).unwrap();
         let tag2 = db.create_tag("tag2", PayloadType::Date).unwrap();
         let payload1 = Payload::None(NoPayload::new());
