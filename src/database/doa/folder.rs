@@ -63,7 +63,7 @@ impl<'conn> Transaction<'conn> {
         self.tx
             .prepare("INSERT INTO folder (name, parent) VALUES (?1, ?2) ON CONFLICT DO NOTHING")
             .unwrap()
-            .insert((filename, parent.map(|path| path.as_str())))
+            .execute((filename, parent.map(|path| path.as_str())))
             .map_err(|err: rusqlite::Error| DataError::DBError(err.into()))?;
         Ok(())
     }
