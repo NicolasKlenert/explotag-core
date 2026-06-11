@@ -56,8 +56,8 @@ pub struct FileData {
     pub id: FileId,
     // internal name (do we need such a thing?)
     pub name: String,
-    // folder path the image belongs to
-    pub folder: Utf8PathBuf,
+    // folder path the image belongs to --> this is not unique for a file, so don't do that
+    // pub folder: Utf8PathBuf,
     // the path to the image (inside the app)
     pub path: PathBuf,
     // catgeory of image (extracted from path)
@@ -136,12 +136,11 @@ pub struct ImportData {
 }
 
 impl FileData {
-    pub fn new(id: FileId, name: String, folder: Utf8PathBuf, path: PathBuf) -> FileData {
+    pub fn new(id: FileId, name: String, path: PathBuf) -> FileData {
         let category = FileCategory::from_path(&path);
         FileData {
             id,
             name,
-            folder,
             path,
             category,
             thumbnails: None,
@@ -272,6 +271,7 @@ impl DataManager {
             self.fm.delete_file(path.as_std_path());
             Ok((data, ImportData::new(true)))
         } else {
+            // TODO: must be an transaction!
             // move file
             let db_path = self
                 .fm
@@ -285,7 +285,7 @@ impl DataManager {
                     &filename,
                     hash,
                     db_path.to_str().ok_or(DataError::FilepathInvalid)?,
-                    path,
+                    path.strip_prefix(root).unwrap().to_owned(),
                     modified,
                 )
                 // move file back
@@ -294,12 +294,7 @@ impl DataManager {
                         .expect("Database error and file could not be moved back!")
                 })?;
             Ok((
-                FileData::new(
-                    fileid,
-                    filename,
-                    path.strip_prefix(root).unwrap().to_owned(),
-                    db_path,
-                ),
+                FileData::new(fileid, filename, db_path),
                 ImportData::new(false),
             ))
         }

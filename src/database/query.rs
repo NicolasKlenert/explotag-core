@@ -68,8 +68,30 @@ pub enum FolderInclusion {
 
 #[derive(Debug, PartialEq, Default)]
 pub struct FolderOption {
-    folder: Utf8PathBuf,
+    folder: String,
     inclusion: FolderInclusion,
+}
+
+impl FolderOption {
+    pub fn is_empty(&self) -> bool {
+        self.inclusion == FolderInclusion::None
+    }
+
+    pub fn exact(path: &str) -> Self {
+        FolderOption {
+            folder: path.into(),
+            inclusion: FolderInclusion::Exact,
+        }
+    }
+
+    pub fn child(path: &str) -> Self {
+        let mut path: String = path.into();
+        path.push('%');
+        FolderOption {
+            folder: path,
+            inclusion: FolderInclusion::Inclusion,
+        }
+    }
 }
 
 /**
@@ -139,6 +161,10 @@ impl Query {
         QueryParser::parse(query)
     }
 
+    pub fn has_condition(&self) -> bool {
+        !self.tags.is_empty() || !self.folder.is_empty()
+    }
+
     pub fn sort(mut self, tag: &str) -> Self {
         self.sort.sort(tag.to_owned());
         self
@@ -147,6 +173,16 @@ impl Query {
     pub fn sort_ascending(mut self, tag: &str) -> Self {
         self.sort.sort(tag.to_owned());
         self.sort.ascending = true;
+        self
+    }
+
+    pub fn folder(mut self, path: &str) -> Self {
+        self.folder = FolderOption::child(path);
+        self
+    }
+
+    pub fn exact_folder(mut self, path: &str) -> Self {
+        self.folder = FolderOption::exact(path);
         self
     }
 
@@ -176,6 +212,12 @@ impl Query {
 
     pub fn push_err(&mut self, err: ParseError) {
         self.errors.push(err);
+    }
+
+    pub fn raw_sql(&self) -> String {
+        let mut q = SqlStatement::new();
+        self.bind(&mut q);
+        format!("{:?}", q)
     }
 
     /**
@@ -422,6 +464,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Query {
     where
         Self: Sized,
     {
+        // SELECT
         if let Some((id, kind)) = self.sort.tag() {
             // (SELECT tsort.payload FROM filetag tsort WHERE tsort.fileid = t1.id AND tsort.tagid = ? LIMIT 1) AS sorting_payload
             bind!(
@@ -431,8 +474,35 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Query {
         } else {
             bind!(binder, "SELECT id, name, path FROM file t1");
         }
-        if !self.tags.is_empty() {
+
+        // WHERE
+        if self.has_condition() {
             bind!(binder, " WHERE");
+        }
+
+        if !self.folder.is_empty() {
+            bind!(
+                binder,
+                " EXISTS (SELECT 1 FROM filepath tf WHERE tf.fileid = t1.id AND"
+            );
+            match self.folder.inclusion {
+                FolderInclusion::None => unreachable!(),
+                FolderInclusion::Exact => {
+                    bind!(binder, " parent = {self.folder.folder.as_str()})")
+                }
+                FolderInclusion::Inclusion => {
+                    bind!(binder, " parent LIKE {self.folder.folder.as_str()})")
+                }
+            };
+        }
+
+        if !self.folder.is_empty() && !self.tags.is_empty() {
+            bind!(binder, " AND");
+        }
+
+        // tag condition
+        if !self.tags.is_empty() {
+            bind!(binder, " (");
         }
         let mut index = 0;
         while index < self.tags.len() {
@@ -474,6 +544,11 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Query {
             }
             index += 1;
         }
+        if !self.tags.is_empty() {
+            bind!(binder, " )");
+        }
+
+        // SORT
         if let Some((_, kind)) = self.sort.tag() {
             bind!(binder, " ORDER BY");
             let sd = if self.sort.ascending { "ASC" } else { "DESC" };
@@ -487,12 +562,6 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Query {
                 }
             }
         }
-        // if self.sort.is_some() {
-        //     bind!(binder, " ORDER BY sorting_payload");
-        //     if self.sort_descending {
-        //         bind!(binder, " DESC");
-        //     }
-        // }
         bind!(binder, ";");
     }
 }
@@ -617,6 +686,25 @@ mod tests {
     }
 
     #[test]
+    fn test_query_empty() {
+        let mut db = Database::dummy().unwrap();
+        db.load_csv(test_file!("comprehensive_db.csv"))
+            .expect("should work");
+
+        // emnpty
+        let query = Query::parse("").resolve(&db).normalize().sqlable();
+        let files: Vec<String> = db
+            .query_raw(&query)
+            .into_iter()
+            .map(|item| item.name)
+            .collect();
+        let expected = [
+            "file1", "file2", "file3", "file4", "file5", "file6", "file7", "file8",
+        ];
+        assert_eq!(files, expected);
+    }
+
+    #[test]
     fn test_query_sort() {
         let mut db = Database::dummy().unwrap();
         db.load_csv(test_file!("comprehensive_db.csv"))
@@ -691,9 +779,9 @@ mod tests {
         db.load_csv(test_file!("comprehensive_db.csv"))
             .expect("should work");
 
-        // folder exact (TODO)
-        let query = Query::parse("datetag1")
-            .sort("integertag1")
+        // folder exact
+        let query = Query::parse("")
+            .exact_folder("path")
             .resolve(&db)
             .normalize()
             .sqlable();
@@ -703,6 +791,23 @@ mod tests {
             .into_iter()
             .map(|item| item.name)
             .collect();
+        let expected = ["file4"];
+        assert_eq!(files, expected);
+
+        // folder child
+        let query = Query::parse("")
+            .folder("path")
+            .resolve(&db)
+            .normalize()
+            .sqlable();
+
+        let files: Vec<String> = db
+            .query_raw(&query)
+            .into_iter()
+            .map(|item| item.name)
+            .collect();
+        let expected = ["file1", "file2", "file3", "file4", "file5"];
+        assert_eq!(files, expected);
     }
 
     #[test]

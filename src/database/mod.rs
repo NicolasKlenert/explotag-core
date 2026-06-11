@@ -369,7 +369,7 @@ impl Database {
             result.push(FileData::new(
                 row.get("id").unwrap(),
                 row.get("name").unwrap(),
-                row.get::<&str, String>("parent").unwrap().into(),
+                // row.get::<&str, String>("parent").unwrap().into(),
                 row.get::<&str, String>("path").unwrap().into(),
             ));
         }
@@ -470,7 +470,6 @@ impl Database {
                 Ok(FileData::new(
                     row.get("id")?,
                     row.get("name")?,
-                    row.get::<&str, String>("parent")?.into(),
                     row.get::<_, String>("path")?.into(),
                 ))
             })

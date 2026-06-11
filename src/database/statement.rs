@@ -283,26 +283,6 @@ impl<'a> BuildSQL<'a> for usize {
 //     }
 // }
 
-/**
- * Push all string to the first element.
- */
-macro_rules! delcat {
-    ($input:expr; $($element:expr),*) => {{
-        $(
-            BuildSQL::build_sql($element, $input);
-        )*
-    }};
-    ($($element:expr),*) => {{
-        let mut stmt = SqlStatement::new();
-        $(
-            BuildSQL::build_sql($element, &mut stmt);
-        )*
-        stmt
-    }};
-}
-
-pub(crate) use delcat;
-
 use crate::bind::{Bind, Binder};
 use crate::database::traits::{DBEncode, DBQueryBuilder};
 
