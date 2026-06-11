@@ -36,10 +36,10 @@ pub enum FileCategory {
 }
 
 impl FileCategory {
-    pub fn from_path(path: &Path) -> FileCategory {
+    pub fn from_path(path: &Utf8PathBuf) -> FileCategory {
         let ext = path
             .extension()
-            .map(|os| os.to_str().unwrap_or_default().to_ascii_lowercase())
+            .map(|s| s.to_ascii_lowercase())
             .unwrap_or_default();
         match ext.as_str() {
             // AVIF, BMP, DDS, EXR, FF, GIF, HDR, ICO, JPEG, PNG, PNM, QOI, TGA, TIFF, and WebP
@@ -59,11 +59,11 @@ pub struct FileData {
     // folder path the image belongs to --> this is not unique for a file, so don't do that
     // pub folder: Utf8PathBuf,
     // the path to the image (inside the app)
-    pub path: PathBuf,
+    pub path: Utf8PathBuf,
     // catgeory of image (extracted from path)
     pub category: FileCategory,
     // available thumbnails
-    pub thumbnails: Option<PathBuf>,
+    pub thumbnails: Option<Utf8PathBuf>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -136,7 +136,7 @@ pub struct ImportData {
 }
 
 impl FileData {
-    pub fn new(id: FileId, name: String, path: PathBuf) -> FileData {
+    pub fn new(id: FileId, name: String, path: Utf8PathBuf) -> FileData {
         let category = FileCategory::from_path(&path);
         FileData {
             id,
@@ -147,7 +147,7 @@ impl FileData {
         }
     }
 
-    pub fn thumbnails(&mut self, v: PathBuf) {
+    pub fn thumbnails(&mut self, v: Utf8PathBuf) {
         self.thumbnails = Some(v);
     }
 }
@@ -175,12 +175,12 @@ impl DataManager {
     /**
      * Connect to or create a new database with the given path as root
      */
-    pub fn open(folder: &Path) -> Result<Self, Box<dyn Error>> {
+    pub fn open(folder: &Utf8Path) -> Result<Self, Box<dyn Error>> {
         // create folder if necessary
         std::fs::create_dir_all(folder)?;
         let path = folder.join("explotag.db");
         Ok(DataManager {
-            db: Database::open(&path)?,
+            db: Database::open(path.as_std_path())?,
             fm: FileManager::open(folder)?,
         })
     }
@@ -262,7 +262,9 @@ impl DataManager {
         // let ext_str = path.to_str().ok_or(DataError::FilepathInvalid)?;
         if let Some(data) = self.db.get_file_data(hash) {
             // check if files are the same
-            if !utils::compare_files(path.as_std_path(), &data.path).map_err(DataError::IOError)? {
+            if !utils::compare_files(path.as_std_path(), data.path.as_std_path())
+                .map_err(DataError::IOError)?
+            {
                 return Err(DataError::HashCollision);
             }
             // add file path
@@ -284,13 +286,13 @@ impl DataManager {
                 .insert_file(
                     &filename,
                     hash,
-                    db_path.to_str().ok_or(DataError::FilepathInvalid)?,
-                    path.strip_prefix(root).unwrap().to_owned(),
+                    db_path.as_str(),
+                    path.strip_prefix(root).unwrap(),
                     modified,
                 )
                 // move file back
                 .inspect_err(|_| {
-                    utils::move_file(&db_path, path.as_std_path())
+                    utils::move_file(db_path.as_std_path(), path.as_std_path())
                         .expect("Database error and file could not be moved back!")
                 })?;
             Ok((
@@ -374,7 +376,8 @@ mod tests {
         let root = Utf8PathBuf::new();
         let mut file = File::create(&filepath).expect("could not create file in filedir");
         writeln!(file, "Some content for tmp file!").expect("could not write into file");
-        let mut dm = DataManager::open(appdir.path()).expect("could not create data manager");
+        let mut dm = DataManager::open(appdir.path().try_into().unwrap())
+            .expect("could not create data manager");
         let rules = DataCaptureRules::default();
 
         let (file, import) = dm

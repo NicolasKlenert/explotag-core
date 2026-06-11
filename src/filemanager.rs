@@ -1,3 +1,4 @@
+use camino::{Utf8Path, Utf8PathBuf};
 use image::ImageReader;
 
 use crate::error::FileManagerError;
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
  */
 #[derive(Debug)]
 pub struct FileManager {
-    file_folder: PathBuf,
+    file_folder: Utf8PathBuf,
 }
 
 impl From<image::ImageError> for FileManagerError {
@@ -35,7 +36,7 @@ fn convert(err: image::ImageError) -> FileManagerError {
 }
 
 impl FileManager {
-    pub fn open(path: &Path) -> Result<Self, std::io::Error> {
+    pub fn open(path: &Utf8Path) -> Result<Self, std::io::Error> {
         // create files folder if it does not exist yet
         let file_folder = path.join("files");
         std::fs::create_dir_all(&file_folder)?;
@@ -45,9 +46,9 @@ impl FileManager {
     /**
      * Take the file into the database. Returns the path to the image in the database.
      */
-    pub fn take_file(&self, path: &Path, hash: FileHash) -> Result<PathBuf, FileManagerError> {
+    pub fn take_file(&self, path: &Path, hash: FileHash) -> Result<Utf8PathBuf, FileManagerError> {
         let target = self.db_path(path, hash);
-        utils::move_file(path, &target).map_err(FileManagerError::IOError)?;
+        utils::move_file(path, target.as_std_path()).map_err(FileManagerError::IOError)?;
         Self::thumbnail(&target)?;
         Ok(target)
     }
@@ -55,7 +56,7 @@ impl FileManager {
     /**
      * Returns true if a thumbnail was created.
      */
-    fn thumbnail(path: &Path) -> Result<bool, FileManagerError> {
+    fn thumbnail(path: &Utf8Path) -> Result<bool, FileManagerError> {
         let result = ImageReader::open(path)
             .map_err(FileManagerError::IOError)?
             .decode()
@@ -70,13 +71,14 @@ impl FileManager {
         Ok(true)
     }
 
-    fn thumbnail_path(path: &Path, size: usize) -> PathBuf {
+    /// Generates the path of the thumbnail
+    fn thumbnail_path(path: &Utf8Path, size: usize) -> Utf8PathBuf {
         let mut path = path.to_path_buf();
         path.set_extension("");
-        let mut path = path.into_os_string();
-        path.push("_t");
-        path.push(size.to_string().as_str());
-        path.push(".jpg");
+        let mut path = path.into_string();
+        path.push_str("_t");
+        path.push_str(size.to_string().as_str());
+        path.push_str(".jpg");
         path.into()
     }
 
@@ -113,10 +115,15 @@ impl FileManager {
         todo!()
     }
 
-    pub fn db_path(&self, ext_path: &Path, hash: FileHash) -> PathBuf {
+    pub fn db_path(&self, ext_path: &Path, hash: FileHash) -> Utf8PathBuf {
         let mut path = self.file_folder.to_path_buf();
         path.push(hash.to_string());
-        path.set_extension(ext_path.extension().unwrap_or("".as_ref()));
+        let ext = ext_path
+            .extension()
+            .unwrap_or_default()
+            .to_str()
+            .unwrap_or_default();
+        path.set_extension(ext);
         path
     }
 }
@@ -273,7 +280,7 @@ mod tests {
         let mut file = File::create(&filepath).expect("could not create file in filedir");
         writeln!(file, "Some content for tmp file!").expect("could not write into file");
 
-        let fm = FileManager::open(appdir.path()).expect("io error");
+        let fm = FileManager::open(appdir.path().try_into().unwrap()).expect("io error");
         let hash = FileHash::from_path(&filepath).expect("hashing error");
         let targetpath = fm.take_file(&filepath, hash).expect("take file error");
         assert!(targetpath.exists());
