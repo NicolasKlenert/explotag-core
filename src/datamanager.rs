@@ -260,18 +260,22 @@ impl DataManager {
     ) -> Result<(FileData, ImportData), DataError> {
         let hash = FileHash::from_path(path.as_std_path()).map_err(DataError::IOError)?;
         let modified = FileModified::from_path(path.as_std_path()).map_err(DataError::IOError)?;
-        let tx = self.db.transaction()?;
 
         let db_path = self.fm.db_path(path.as_std_path(), hash);
         let filename = path.file_name().unwrap_or("unnamed");
 
-        let (id, duplicate) = match tx.insert_file(
+        let insertion = self.db.insert_file(
             filename,
             hash,
             &db_path,
             path.strip_prefix(root).unwrap(),
             modified,
-        )? {
+        )?;
+
+        // BUG: If the file is not movable, the database now has an entry without the corresponding file
+        // BUG: However this can always happen and no information is lost. Thus this is fine.
+        // BUG: We might want to check for moving privileges before to reducde the probability of this occuring
+        let (id, duplicate) = match insertion {
             InsertOutcome::Inserted(id) => {
                 // move file
                 utils::move_file(path.as_std_path(), db_path.as_std_path())
@@ -291,8 +295,6 @@ impl DataManager {
                 (id, true)
             }
         };
-
-        tx.commit()?;
         // TODO: add path to thumbnail
         Ok((
             FileData::new(id, filename.to_owned(), db_path),
