@@ -20,7 +20,6 @@ use crate::{
 };
 
 impl Database {
-    #[deprecated]
     pub fn insert_file(
         &mut self,
         filename: impl AsRef<str>,
@@ -29,15 +28,10 @@ impl Database {
         ext_path: impl AsRef<str>,
         modified: FileModified,
     ) -> Result<InsertOutcome<FileId>, DataError> {
-        let ext_path = Utf8Path::new(&ext_path);
         let tx = self.transaction()?;
-        let id = tx.insert_fileid(filename, filehash, db_path)?;
-        if let Some(folder) = ext_path.parent() {
-            tx.insert_folders(folder)?;
-        }
-        tx.insert_file_path(*id.value(), ext_path, modified)?;
+        let res = tx.insert_file(filename, filehash, db_path, ext_path, modified)?;
         tx.commit()?;
-        Ok(id)
+        Ok(res)
     }
 
     /// PERF: should not be used as the hash must be calculated from the file

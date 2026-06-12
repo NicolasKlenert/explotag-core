@@ -136,14 +136,19 @@ pub struct ImportData {
 }
 
 impl FileData {
-    pub fn new(id: FileId, name: String, path: Utf8PathBuf) -> FileData {
+    pub fn new(
+        id: FileId,
+        name: String,
+        path: Utf8PathBuf,
+        thumbnails: Option<Utf8PathBuf>,
+    ) -> FileData {
         let category = FileCategory::from_path(&path);
         FileData {
             id,
             name,
             path,
             category,
-            thumbnails: None,
+            thumbnails,
         }
     }
 
@@ -261,7 +266,7 @@ impl DataManager {
         let hash = FileHash::from_path(path.as_std_path()).map_err(DataError::IOError)?;
         let modified = FileModified::from_path(path.as_std_path()).map_err(DataError::IOError)?;
 
-        let db_path = self.fm.db_path(path.as_std_path(), hash);
+        let db_path = self.fm.db_path(path, hash);
         let filename = path.file_name().unwrap_or("unnamed");
 
         let insertion = self.db.insert_file(
@@ -275,13 +280,11 @@ impl DataManager {
         // BUG: If the file is not movable, the database now has an entry without the corresponding file
         // BUG: However this can always happen and no information is lost. Thus this is fine.
         // BUG: We might want to check for moving privileges before to reducde the probability of this occuring
-        let (id, duplicate) = match insertion {
+        let (id, duplicate, thumbnails) = match insertion {
             InsertOutcome::Inserted(id) => {
-                // move file
-                utils::move_file(path.as_std_path(), db_path.as_std_path())
-                    .map_err(FileManagerError::IOError)?;
-                // TODO: create thumbnail
-                (id, false)
+                // take file (move and create thumbnails)
+                let thumbnails = self.fm.take_file(path, &db_path)?;
+                (id, false, thumbnails)
             }
             InsertOutcome::Duplicate(id) => {
                 // check if files are the same
@@ -291,13 +294,14 @@ impl DataManager {
                     return Err(DataError::HashCollision);
                 }
                 // delete file (as it is a duplicate)
-                self.fm.delete_file(path.as_std_path());
-                (id, true)
+                self.fm.delete_file(path.as_std_path())?;
+                let thumbnails = self.fm.get_thumbnails(&db_path);
+                (id, true, thumbnails)
             }
         };
         // TODO: add path to thumbnail
         Ok((
-            FileData::new(id, filename.to_owned(), db_path),
+            FileData::new(id, filename.to_owned(), db_path, thumbnails),
             ImportData::new(duplicate),
         ))
     }

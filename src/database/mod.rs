@@ -39,6 +39,13 @@ pub mod traits;
 // We want a plug in system for automatically extracting tags
 // For example to extract the width x height x depth voxel count from nrrd files
 
+// Fuzz testing:
+// We want mutation fuzz testing with a "corrupted" database
+// Such we want to have our own Connection and Transaction wrapper around rusqlite
+// and use this wrappers in fuzz testing cases
+// https://docs.rs/mutatis/latest/mutatis/
+// https://fitzgen.com/2026/06/01/structure-aware-fuzzing-experiment.html
+
 use std::{
     error::Error,
     path::{Path, PathBuf},
@@ -386,6 +393,7 @@ impl Database {
                 row.get("name").unwrap(),
                 // row.get::<&str, String>("parent").unwrap().into(),
                 row.get::<&str, String>("path").unwrap().into(),
+                None,
             ));
         }
         result
@@ -477,6 +485,7 @@ impl Database {
         todo!()
     }
 
+    #[deprecated]
     pub fn get_file_data(&self, filehash: FileHash) -> Option<FileData> {
         self.conn
             .prepare("SELECT id, name, path FROM file WHERE hash=?1")
@@ -486,6 +495,7 @@ impl Database {
                     row.get("id")?,
                     row.get("name")?,
                     row.get::<_, String>("path")?.into(),
+                    None,
                 ))
             })
             .optional()

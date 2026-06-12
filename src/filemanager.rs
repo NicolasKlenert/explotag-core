@@ -44,31 +44,44 @@ impl FileManager {
     }
 
     /**
-     * Take the file into the database. Returns the path to the image in the database.
+     * Take the file into the database. Returns the path to the image in the database and potential thumbnails.
      */
-    pub fn take_file(&self, path: &Path, hash: FileHash) -> Result<Utf8PathBuf, FileManagerError> {
-        let target = self.db_path(path, hash);
-        utils::move_file(path, target.as_std_path()).map_err(FileManagerError::IOError)?;
-        Self::thumbnail(&target)?;
-        Ok(target)
+    pub fn take_file(
+        &self,
+        from: &Utf8Path,
+        to: &Utf8Path,
+    ) -> Result<Option<Utf8PathBuf>, FileManagerError> {
+        utils::move_file(from.as_std_path(), to.as_std_path())
+            .map_err(FileManagerError::IOError)?;
+        let thumbnail = Self::thumbnail(to)?;
+        Ok(thumbnail)
+    }
+
+    pub fn get_thumbnails(&self, path: &Utf8Path) -> Option<Utf8PathBuf> {
+        let thumbnail_path = Self::thumbnail_path(path, 256);
+        if thumbnail_path.exists() {
+            Some(thumbnail_path)
+        } else {
+            None
+        }
     }
 
     /**
      * Returns true if a thumbnail was created.
      */
-    fn thumbnail(path: &Utf8Path) -> Result<bool, FileManagerError> {
+    fn thumbnail(path: &Utf8Path) -> Result<Option<Utf8PathBuf>, FileManagerError> {
         let result = ImageReader::open(path)
             .map_err(FileManagerError::IOError)?
             .decode()
             .map_err(convert)
             .optional()?;
         let Some(image) = result else {
-            return Ok(false);
+            return Ok(None);
         };
         let thumbnail = image.resize(256, 256, image::imageops::FilterType::Lanczos3);
         let thumbnail_path = Self::thumbnail_path(path, 256);
-        thumbnail.save(thumbnail_path).map_err(convert)?;
-        Ok(true)
+        thumbnail.save(&thumbnail_path).map_err(convert)?;
+        Ok(Some(thumbnail_path))
     }
 
     /// Generates the path of the thumbnail
@@ -85,44 +98,39 @@ impl FileManager {
     /**
      * Delete file from the specified location (as the file is a duplicate).
      */
-    pub fn delete_file(&self, path: &Path) {
-        // for testing purposes, we can just NOT delete the file. All which were not moved are such the duplicates!
-        // utils::delete_file(path);
+    pub fn delete_file(&self, path: &Path) -> Result<(), FileManagerError> {
+        utils::delete_file(path).map_err(FileManagerError::IOError)
     }
-    /**
-     * Remove file from the database and do NOT restore it somewhere else.
-     */
-    pub fn remove_file(&self) {
-        todo!()
-    }
-    /**
-     * Remove file fromt the database and restore its locations (which were saved).
-     */
-    pub fn expell_file(&self) {
-        todo!()
-    }
+    // /**
+    //  * Remove file from the database and do NOT restore it somewhere else.
+    //  */
+    // pub fn remove_file(&self) {
+    //     todo!()
+    // }
+    // /**
+    //  * Remove file fromt the database and restore its locations (which were saved).
+    //  */
+    // pub fn expell_file(&self) {
+    //     todo!()
+    // }
 
-    /**
-     * Given paths and file hash, we check if the given files have the given hash. The first path which coincides with the hash is returned.
-     * All previously tried Paths which do NOT work are also returned to be then removed from the database.
-     */
-    pub fn check_file_hash<'b>(
-        &self,
-        paths: &'b [PathBuf],
-        hash: FileHash,
-    ) -> (Vec<&'b Path>, Option<&'b Path>) {
-        // let mut fails = Vec::new();
-        todo!()
-    }
+    // /**
+    //  * Given paths and file hash, we check if the given files have the given hash. The first path which coincides with the hash is returned.
+    //  * All previously tried Paths which do NOT work are also returned to be then removed from the database.
+    //  */
+    // pub fn check_file_hash<'b>(
+    //     &self,
+    //     paths: &'b [PathBuf],
+    //     hash: FileHash,
+    // ) -> (Vec<&'b Path>, Option<&'b Path>) {
+    //     // let mut fails = Vec::new();
+    //     todo!()
+    // }
 
-    pub fn db_path(&self, ext_path: &Path, hash: FileHash) -> Utf8PathBuf {
+    pub fn db_path(&self, ext_path: &Utf8Path, hash: FileHash) -> Utf8PathBuf {
         let mut path = self.file_folder.to_path_buf();
         path.push(hash.to_string());
-        let ext = ext_path
-            .extension()
-            .unwrap_or_default()
-            .to_str()
-            .unwrap_or_default();
+        let ext = ext_path.extension().unwrap_or_default();
         path.set_extension(ext);
         path
     }
@@ -142,9 +150,9 @@ pub mod utils {
 
     use crate::filemanager::ProgressInfo;
 
-    pub fn reference_file(from: &Path, to: &Path) {
-        todo!()
-    }
+    // pub fn reference_file(from: &Path, to: &Path) {
+    //     todo!()
+    // }
 
     /**
      * Moves file, works for different mounting points by copying and deleting file.
@@ -207,8 +215,8 @@ pub mod utils {
         }
     }
 
-    pub fn delete_file(path: &Path) {
-        todo!()
+    pub fn delete_file(path: &Path) -> io::Result<()> {
+        std::fs::remove_file(path)
     }
 
     /**
@@ -243,6 +251,7 @@ mod tests {
     use std::io::Write;
     use std::{fs::File, path::PathBuf};
 
+    use camino::Utf8PathBuf;
     use tempfile::{NamedTempFile, tempdir};
 
     use crate::{
@@ -276,14 +285,18 @@ mod tests {
     fn test_take_file() {
         let appdir = tempdir().expect("could not create temp dir");
         let filedir = tempdir().expect("could not create temp dir");
-        let filepath = filedir.path().join("temp_note.txt");
+        let filepath: Utf8PathBuf = filedir.path().join("temp_note.txt").try_into().unwrap();
         let mut file = File::create(&filepath).expect("could not create file in filedir");
         writeln!(file, "Some content for tmp file!").expect("could not write into file");
 
         let fm = FileManager::open(appdir.path().try_into().unwrap()).expect("io error");
-        let hash = FileHash::from_path(&filepath).expect("hashing error");
-        let targetpath = fm.take_file(&filepath, hash).expect("take file error");
+        let hash = FileHash::from_path(filepath.as_std_path()).expect("hashing error");
+        let targetpath = fm.db_path(&filepath, hash);
+        let thumbnail = fm
+            .take_file(&filepath, &targetpath)
+            .expect("take file error");
         assert!(targetpath.exists());
+        assert!(thumbnail.is_none());
 
         filedir.close().expect("could not destroy temp directory!");
         appdir.close().expect("could not destroy temp directory!");
