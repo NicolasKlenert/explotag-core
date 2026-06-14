@@ -76,8 +76,8 @@ use crate::{
 };
 use crate::{
     database::tag::{integer::Integer, stringcontainer::StringContainer},
-    datamanager::FileData,
     error::DataError,
+    manager::data::FileData,
 };
 use csv::{self};
 
@@ -88,6 +88,9 @@ fn convert<T: Into<DataError>>(err: T) -> DataError {
     err.into()
 }
 
+/**
+ * A transparent wrapper around a rusqlite::Connection.
+ */
 #[derive(Debug)]
 #[repr(transparent)]
 pub struct Database {
@@ -105,6 +108,12 @@ impl<'a> Transaction<'a> {
 
     pub fn inner(&'a self) -> &'a rusqlite::Transaction<'a> {
         &self.tx
+    }
+}
+
+impl<'a> From<&'a mut Connection> for &'a mut Database {
+    fn from(value: &'a mut Connection) -> Self {
+        unsafe { &mut *(value as *mut Connection as *mut Database) }
     }
 }
 

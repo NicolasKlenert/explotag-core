@@ -29,7 +29,7 @@ use std::{fmt::Display, num::ParseIntError, str::FromStr};
 )]
 #[repr(C)]
 pub struct Integer {
-    value: u64,
+    value: i64,
 }
 
 impl Integer {
@@ -39,7 +39,7 @@ impl Integer {
         nullable: false,
     }];
 
-    pub fn new(value: u64) -> Self {
+    pub fn new(value: i64) -> Self {
         Self { value }
     }
 }
@@ -107,7 +107,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Integer {
 
 impl<R> FromRow<R> for Integer
 where
-    R: Row<u64>,
+    R: Row<i64>,
 {
     fn from_row(row: &R) -> Self {
         Self::new(row.get(Self::INFO[0].name))

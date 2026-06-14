@@ -1,9 +1,9 @@
-use std::{
-    error::Error,
-    path::{Path, PathBuf},
-};
+pub mod data;
+pub mod pool;
 
-use camino::{Utf8Path, Utf8PathBuf};
+use std::error::Error;
+
+use camino::Utf8Path;
 
 use crate::{
     database::{
@@ -12,9 +12,10 @@ use crate::{
         ids::{FileId, InsertOutcome},
         tag::NamedTag,
     },
-    datacatpure::{DataCaptureRule, DataCaptureRuleError, DataCaptureRules},
-    error::{DataError, FileManagerError, TagManagerError},
+    datacatpure::{DataCaptureRule, DataCaptureRules},
+    error::DataError,
     filemanager::{FileManager, utils},
+    manager::data::{FileData, ImportData, TagExtractionData, TagExtractionDataStatus},
 };
 
 /**
@@ -24,154 +25,20 @@ fn convert<T: Into<DataError>>(err: T) -> DataError {
     err.into()
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum FileCategory {
-    Unknown,
-    Audio,
-    Image,
-    Text,
-    /// Data which defines a page layout. E.g. PDFs.
-    Document,
-}
+// TODO: datamanager should be upgraded. We not only have a filemanager access, but basically the datamanager IS the DbState.
+// TODO: This means it is created in the startup phase of tauri (in main.rs) and it creates a writing connection as well as the
+// TODO: connection pool. All commands reference the DataManager!
+// TODO This means DateManager is inherently async and we should use the tokio crate here.
 
-impl FileCategory {
-    pub fn from_path(path: &Utf8PathBuf) -> FileCategory {
-        let ext = path
-            .extension()
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_default();
-        match ext.as_str() {
-            // AVIF, BMP, DDS, EXR, FF, GIF, HDR, ICO, JPEG, PNG, PNM, QOI, TGA, TIFF, and WebP
-            "png" | "jpg" | "jpeg" | "webp" | "avif" | "bmp" | "dds" | "exr" | "ff" | "gif"
-            | "hdr" | "ico" | "pnm" | "qoi" | "tga" | "tiff" => FileCategory::Image,
-            _ => FileCategory::Unknown,
-        }
-    }
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FileData {
-    pub id: FileId,
-    /// internal name (do we need such a thing?)
-    pub name: String,
-    // folder path the image belongs to --> this is not unique for a file, so don't do that
-    // pub folder: Utf8PathBuf,
-    /// the path to the image (inside the app)
-    pub path: Utf8PathBuf,
-    /// catgeory of image (extracted from path)
-    pub category: FileCategory,
-    /// available thumbnails
-    pub thumbnails: Option<Utf8PathBuf>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtendedFileData {
-    pub id: FileId,
-    // tags of the file
-    pub tags: Vec<NamedTag>,
-}
-
-#[derive(Debug, Copy, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TagExtractionDataStatus {
-    // This should never happen
-    UnknownError,
-    // Valid extraction, tag exists for file
-    Valid,
-    // Valid extraction, tag had to be created
-    // NewlyCreated,
-    // Invalid extraction, tag already exists on file (overwrite?)
-    Overwrite,
-    // Invalid extraction, tag already exists with different payload type
-    InvalidPayloadType,
-    // Payload String could not be converted
-    InvalidPayload,
-    // Database Error
-    DBError,
-    // Invalid Extraction Rule (should not happen)
-    InvalidExtractionRule,
-}
-
-impl From<TagManagerError> for TagExtractionDataStatus {
-    fn from(value: TagManagerError) -> Self {
-        match value {
-            TagManagerError::TagAlreadyExists(_) => TagExtractionDataStatus::Overwrite,
-            TagManagerError::PayloadInvalid => TagExtractionDataStatus::InvalidPayload,
-            TagManagerError::IncongruentPayloadKind { given, expected } => {
-                TagExtractionDataStatus::InvalidPayloadType
-            }
-            _ => TagExtractionDataStatus::UnknownError,
-        }
-    }
-}
-
-impl From<DataCaptureRuleError> for TagExtractionDataStatus {
-    fn from(value: DataCaptureRuleError) -> Self {
-        match value {
-            DataCaptureRuleError::InvalidPayloadType => TagExtractionDataStatus::InvalidPayloadType,
-            DataCaptureRuleError::InvalidPayload => TagExtractionDataStatus::InvalidPayload,
-            _ => TagExtractionDataStatus::InvalidExtractionRule,
-        }
-    }
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TagExtractionData {
-    pub rule: usize,
-    pub tag: NamedTag,
-    pub status: TagExtractionDataStatus,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportData {
-    // if the image was already found
-    pub duplicate: bool,
-    // extracted tags
-    pub extracted_tags: Vec<TagExtractionData>,
-}
-
-impl FileData {
-    pub fn new(
-        id: FileId,
-        name: String,
-        path: Utf8PathBuf,
-        thumbnails: Option<Utf8PathBuf>,
-    ) -> FileData {
-        let category = FileCategory::from_path(&path);
-        FileData {
-            id,
-            name,
-            path,
-            category,
-            thumbnails,
-        }
-    }
-
-    pub fn thumbnails(&mut self, v: Utf8PathBuf) {
-        self.thumbnails = Some(v);
-    }
-}
-
-impl ImportData {
-    pub fn new(duplicate: bool) -> ImportData {
-        ImportData {
-            duplicate,
-            extracted_tags: Vec::new(),
-        }
-    }
-
-    pub fn extracted_tags(&mut self, tags: Vec<TagExtractionData>) {
-        self.extracted_tags = tags;
-    }
-}
+// TODO: As deadpool acts on sqlite and our db functions are just specialization, we can "convert" a connection do a database object without any cost.
+// TODO: So even we only get a rusqlite::Connectin from deadpool_sqlite we can convert it to Database and use that.
+// TODO: We can even add a trait extension to make it easier.
+// TODO: Better: Use our own pool (which for now can use deadpool and convert to or database)
 
 #[derive(Debug)]
 pub struct DataManager {
+    // pool: Pool,
+    // writer_tx: mpsc::Sender<WriteCommand>,
     db: Database,
     fm: FileManager,
 }
@@ -365,7 +232,7 @@ mod tests {
     use camino::Utf8PathBuf;
     use tempfile::tempdir;
 
-    use crate::datamanager::DataManager;
+    use super::DataManager;
 
     #[test]
     fn test_take_file() {

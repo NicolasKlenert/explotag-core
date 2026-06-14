@@ -16,7 +16,7 @@ use xxhash_rust::xxh3::Xxh3;
 #[derive(Debug, Copy, Clone)]
 pub struct FileModified {
     // seconds since unix_epoch
-    duration: u64,
+    duration: i64,
 }
 
 impl FileModified {
@@ -27,7 +27,9 @@ impl FileModified {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("unix epoch is always in the past")
             .as_secs();
-        Self { duration: seconds }
+        Self {
+            duration: seconds as i64,
+        }
     }
 
     pub fn from_file(file: &File) -> Self {
@@ -39,7 +41,9 @@ impl FileModified {
     }
 
     pub fn from_unix_seconds(seconds: u64) -> Self {
-        Self { duration: seconds }
+        Self {
+            duration: seconds as i64,
+        }
     }
 }
 
