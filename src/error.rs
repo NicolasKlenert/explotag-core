@@ -10,6 +10,12 @@ pub struct DBError {
     text: String,
 }
 
+impl DBError {
+    pub fn from_string(text: String) -> Self {
+        Self { text }
+    }
+}
+
 impl Display for DBError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.text)
@@ -27,7 +33,11 @@ impl From<rusqlite::Error> for DBError {
 }
 
 // TagManagerError(derive(Copy, Clone, PartialEq, Eq))
-#[subenum(TagManagerError(derive(Clone, PartialEq, Eq)), FileManagerError)]
+#[subenum(
+    TagManagerError(derive(Clone, PartialEq, Eq)),
+    FileManagerError,
+    PoolError
+)]
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {
     #[error("IO error occured")]
@@ -37,7 +47,7 @@ pub enum DataError {
     #[subenum(FileManagerError)]
     FileContentError,
     #[error("Database error occured")]
-    #[subenum(TagManagerError)]
+    #[subenum(TagManagerError, PoolError)]
     DBError(DBError),
     #[error("Tag {0} already exists")]
     #[subenum(TagManagerError)]
@@ -69,6 +79,18 @@ pub enum DataError {
     FilepathInvalid,
     #[error("FileId does not exist")]
     FileIdInvalid,
+    #[error("Pool Timeout")]
+    #[subenum(PoolError)]
+    PoolTimeout,
+    #[error("Pool Closed")]
+    #[subenum(PoolError)]
+    PoolClosed,
+    #[error("`post_create` hook failed: {0}")]
+    #[subenum(PoolError)]
+    PoolPostCreateHook(String),
+    #[error("Database thread paniced")]
+    #[subenum(PoolError)]
+    DBThreadPanic,
 }
 
 impl From<DBError> for TagManagerError {

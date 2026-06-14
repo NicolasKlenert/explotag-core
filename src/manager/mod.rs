@@ -7,7 +7,7 @@ use camino::Utf8Path;
 
 use crate::{
     database::{
-        Database,
+        DbInterface,
         file::{FileHash, FileModified},
         ids::{FileId, InsertOutcome},
         tag::NamedTag,
@@ -15,7 +15,10 @@ use crate::{
     datacatpure::{DataCaptureRule, DataCaptureRules},
     error::DataError,
     filemanager::{FileManager, utils},
-    manager::data::{FileData, ImportData, TagExtractionData, TagExtractionDataStatus},
+    manager::{
+        data::{FileData, ImportData, TagExtractionData, TagExtractionDataStatus},
+        pool::Pool,
+    },
 };
 
 /**
@@ -39,7 +42,7 @@ fn convert<T: Into<DataError>>(err: T) -> DataError {
 pub struct DataManager {
     // pool: Pool,
     // writer_tx: mpsc::Sender<WriteCommand>,
-    db: Database,
+    db: DbInterface,
     fm: FileManager,
 }
 
@@ -52,7 +55,8 @@ impl DataManager {
         std::fs::create_dir_all(folder)?;
         let path = folder.join("explotag.db");
         Ok(DataManager {
-            db: Database::open(path.as_std_path())?,
+            // pool: Pool::new(path.as_std_path()),
+            db: DbInterface::open(path.as_std_path())?,
             fm: FileManager::open(folder)?,
         })
     }

@@ -10,8 +10,6 @@ use super::{
     parser::{ParseError, query::QueryParser},
     tag::Payload,
 };
-use camino::Utf8Path;
-use camino::Utf8PathBuf;
 use explotag_macros::bind;
 use relation::Relation;
 
@@ -570,12 +568,13 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Query {
 mod tests {
 
     use super::*;
-    use crate::database::Database;
+    use crate::database::{DatabaseConnection, DbInterface};
     use crate::test_file;
 
     #[test]
     fn test_sql() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         db.load_csv(test_file!("comprehensive_db.csv"))
             .expect("should work");
 
@@ -687,7 +686,8 @@ mod tests {
 
     #[test]
     fn test_query_empty() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         db.load_csv(test_file!("comprehensive_db.csv"))
             .expect("should work");
 
@@ -706,7 +706,8 @@ mod tests {
 
     #[test]
     fn test_query_sort() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         db.load_csv(test_file!("comprehensive_db.csv"))
             .expect("should work");
 
@@ -775,7 +776,8 @@ mod tests {
 
     #[test]
     fn test_query_folder() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         db.load_csv(test_file!("comprehensive_db.csv"))
             .expect("should work");
 
@@ -812,7 +814,8 @@ mod tests {
 
     #[test]
     fn test_sql_query() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         db.load_csv(test_file!("comprehensive_db.csv"))
             .expect("should work");
 

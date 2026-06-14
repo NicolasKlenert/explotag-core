@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::{
     database::{
-        Binder, Database, Transaction,
+        Binder, DbInterface, Transaction,
         column::ToSqlInsertionParam,
         file::{FileHash, FileModified},
         ids::{FileId, InsertOutcome, TagId},
@@ -19,7 +19,7 @@ use crate::{
     row::FromRow,
 };
 
-impl Database {
+impl<'conn> DbInterface<'conn> {
     pub fn insert_file(
         &mut self,
         filename: impl AsRef<str>,
@@ -148,7 +148,7 @@ impl<'conn> Transaction<'conn> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::Database;
+    use crate::database::DatabaseConnection;
     use crate::database::file::FileHash;
     use crate::database::tag::date::Date;
     use crate::database::tag::none::NoPayload;
@@ -156,7 +156,8 @@ mod tests {
 
     #[test]
     fn test_database_insert_fileid() {
-        let mut db = Database::dummy().expect("Error while creating DB");
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         let tx = db.transaction().unwrap();
         let file1 = tx
             .insert_fileid("filename", FileHash::from_value(0u128), "dummy")
@@ -178,7 +179,8 @@ mod tests {
 
     #[test]
     fn database_get_fileids() {
-        let mut db = Database::dummy().expect("Error while creating DB");
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         let tx = db.transaction().unwrap();
         let fileid = tx
             .insert_fileid("filename", FileHash::from_value(0u128), "dummy")
@@ -192,7 +194,8 @@ mod tests {
 
     #[test]
     fn database_get_tags() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         let tx = db.transaction().unwrap();
         let file1 = tx
             .insert_fileid("file1", FileHash::from_raw("file1".as_bytes()), "file1")

@@ -1,16 +1,12 @@
 use camino::Utf8Path;
 
 use crate::{
-    database::{
-        Database, Transaction,
-        file::{FileHash, FileModified},
-        ids::{FileId, InsertOutcome},
-    },
+    database::{DbInterface, Transaction, file::FileModified, ids::FileId},
     error::DataError,
     extensions::utf8_path_ext::Utf8PathExt,
 };
 
-impl Database {
+impl<'conn> DbInterface<'conn> {
     /**
      * Create all folders in path. Path must be a directory.
      */
@@ -73,11 +69,12 @@ impl<'conn> Transaction<'conn> {
 mod tests {
     use camino::Utf8Path;
 
-    use crate::database::Database;
+    use crate::database::DatabaseConnection;
 
     #[test]
     fn test_database_insert_folders() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         let path = Utf8Path::new(r"C:\folder1\folder2\");
         db.insert_folders(path).expect("test");
 

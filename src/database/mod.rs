@@ -47,7 +47,9 @@ pub mod traits;
 // https://fitzgen.com/2026/06/01/structure-aware-fuzzing-experiment.html
 
 use std::{
+    borrow::Borrow,
     error::Error,
+    ops::Deref,
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -88,13 +90,51 @@ fn convert<T: Into<DataError>>(err: T) -> DataError {
     err.into()
 }
 
+/// Struct to simply create a database connection. Should be used for tests.
+pub struct DatabaseConnection {
+    conn: Connection,
+}
+
+impl DatabaseConnection {
+    /**
+     * Connect to or create a new database with the given path as root
+     */
+    pub fn open(path: &Path) -> Result<Self, Box<dyn Error>> {
+        let conn = Connection::open(path)?;
+        // create tables if necessary
+        let mut db = Self { conn };
+        db.interface().initialize()?;
+        Ok(db)
+    }
+
+    // TODO: can the result type be smaller?
+    pub fn close(self) -> Result<(), (Self, Box<dyn Error>)> {
+        self.conn
+            .close()
+            .map_err(|(conn, error)| (Self { conn }, error.into()))
+    }
+
+    pub fn dummy() -> Result<Self, Box<dyn Error>> {
+        let conn = Connection::open_in_memory()?;
+        // create tables if necessary
+        let mut db = Self { conn };
+        db.interface().initialize()?;
+        Ok(db)
+    }
+
+    pub fn interface(&mut self) -> DbInterface<'_> {
+        DbInterface {
+            conn: &mut self.conn,
+        }
+    }
+}
+
 /**
- * A transparent wrapper around a rusqlite::Connection.
+ * A wrapper around a rusqlite::Connection.
  */
 #[derive(Debug)]
-#[repr(transparent)]
-pub struct Database {
-    conn: Connection,
+pub struct DbInterface<'a> {
+    conn: &'a mut Connection,
 }
 
 pub struct Transaction<'a> {
@@ -111,39 +151,13 @@ impl<'a> Transaction<'a> {
     }
 }
 
-impl<'a> From<&'a mut Connection> for &'a mut Database {
-    fn from(value: &'a mut Connection) -> Self {
-        unsafe { &mut *(value as *mut Connection as *mut Database) }
+impl<'a> From<&'a mut Connection> for DbInterface<'a> {
+    fn from(conn: &'a mut Connection) -> Self {
+        DbInterface { conn }
     }
 }
 
-impl Database {
-    /**
-     * Connect to or create a new database with the given path as root
-     */
-    pub fn open(path: &Path) -> Result<Self, Box<dyn Error>> {
-        let conn = Connection::open(path)?;
-        // create tables if necessary
-        let db = Database { conn };
-        db.initialize()?;
-        Ok(db)
-    }
-
-    // TODO: can the result type be smaller?
-    pub fn close(self) -> Result<(), (Self, Box<dyn Error>)> {
-        self.conn
-            .close()
-            .map_err(|(conn, error)| (Database { conn }, error.into()))
-    }
-
-    pub fn dummy() -> Result<Self, Box<dyn Error>> {
-        let conn = Connection::open_in_memory()?;
-        // create tables if necessary
-        let db = Database { conn };
-        db.initialize()?;
-        Ok(db)
-    }
-
+impl<'conn> DbInterface<'conn> {
     pub fn transaction(&mut self) -> Result<Transaction<'_>, DBError> {
         Ok(Transaction {
             tx: self.conn.transaction()?,
@@ -862,7 +876,8 @@ mod tests {
 
     #[test]
     fn database_load_and_check_csv() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         db.load_csv(test_file!("db.csv"))
             .expect("loading db.csv should work");
         assert!(
@@ -879,7 +894,8 @@ mod tests {
         // if not and hashes are different --> add it to the database
         // if not and hashes are the same --> error!
         // --> we want to differentiate between sql commands and the database of the app as a whole. Such, we want a SQLDatabase object (which implements tagmanager etc.)
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         db.load_csv(test_file!("db.csv"))
             .expect("loading db.csv should work");
 

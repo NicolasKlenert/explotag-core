@@ -1,21 +1,19 @@
-use std::ops::Deref;
-
 use explotag_macros::bind;
-use rusqlite::{Connection, ErrorCode};
+use rusqlite::ErrorCode;
 
 use crate::{
     bind::Bind,
     database::{
-        Binder, Database, Transaction,
+        Binder, DbInterface, Transaction,
         column::ToSqlInsertionParam,
         ids::{FileId, TagId},
         statement::SqlStatement,
         tag::{Payload, PayloadType, manager::TagManager},
     },
-    error::{DBError, TagManagerError},
+    error::TagManagerError,
 };
 
-impl Database {
+impl<'conn> DbInterface<'conn> {
     pub fn create_tag(
         &mut self,
         name: &str,
@@ -267,7 +265,7 @@ impl<'conn> Transaction<'conn> {
     }
 }
 
-impl TagManager for Database {
+impl<'a> TagManager for DbInterface<'a> {
     fn get(&self, name: &str) -> Result<(TagId, PayloadType), TagManagerError> {
         self.conn
             .prepare("SELECT t.id, t.type FROM tagalias ta JOIN tag t ON t.id = ta.tagid WHERE ta.name = ?1 LIMIT 1")
@@ -298,7 +296,7 @@ impl TagManager for Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::Database;
+    use crate::database::DatabaseConnection;
     use crate::database::file::{FileHash, FileModified};
     use crate::database::tag::date::Date;
     use crate::database::tag::manager::tests::{
@@ -310,7 +308,8 @@ mod tests {
 
     #[test]
     fn database_add_tag() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         let tx = db.transaction().unwrap();
         let file1 = tx
             .insert_fileid("file1", FileHash::from_raw("file1".as_bytes()), "file1")
@@ -343,7 +342,8 @@ mod tests {
         // if not and hashes are different --> add it to the database
         // if not and hashes are the same --> error!
         // --> we want to differentiate between sql commands and the database of the app as a whole. Such, we want a SQLDatabase object (which implements tagmanager etc.)
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         let created = db
             .load_csv(test_file!("db.csv"))
             .expect("loading db.csv should work");
@@ -376,25 +376,29 @@ mod tests {
 
     #[test]
     fn test_database_create_tag() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         test_tag_manager_create(&mut db);
     }
 
     #[test]
     fn test_database_get_tag() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         test_tag_manager_get(&mut db);
     }
 
     #[test]
     fn test_database_get_or_create_tag() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         test_tag_manager_get_or_create(&mut db);
     }
 
     #[test]
     fn test_database_get_name_tag() {
-        let mut db = Database::dummy().unwrap();
+        let mut db = DatabaseConnection::dummy().unwrap();
+        let mut db = db.interface();
         test_tag_manager_get_name(&mut db);
     }
 }
