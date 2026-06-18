@@ -88,7 +88,7 @@ pub enum DataError {
     #[error("`post_create` hook failed: {0}")]
     #[subenum(PoolError)]
     PoolPostCreateHook(String),
-    #[error("Database thread paniced")]
+    #[error("Database thread panicked")]
     #[subenum(PoolError)]
     DBThreadPanic,
 }

@@ -3,14 +3,14 @@ use image::ImageReader;
 
 use crate::error::FileManagerError;
 use crate::{database::file::FileHash, error::OptionalExtension};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /**
  * FileManager acts on the real files on the PC.
  *
  * In test cases, one should use a temporary directory.
  */
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FileManager {
     file_folder: Utf8PathBuf,
 }
@@ -78,6 +78,10 @@ impl FileManager {
         let Some(image) = result else {
             return Ok(None);
         };
+        let size = 256;
+        if image.height() <= size || image.width() <= size {
+            return Ok(None);
+        }
         let thumbnail = image.resize(256, 256, image::imageops::FilterType::Lanczos3);
         let thumbnail_path = Self::thumbnail_path(path, 256);
         thumbnail.save(&thumbnail_path).map_err(convert)?;
@@ -86,13 +90,17 @@ impl FileManager {
 
     /// Generates the path of the thumbnail
     fn thumbnail_path(path: &Utf8Path, size: usize) -> Utf8PathBuf {
-        let mut path = path.to_path_buf();
-        path.set_extension("");
-        let mut path = path.into_string();
-        path.push_str("_t");
-        path.push_str(size.to_string().as_str());
-        path.push_str(".jpg");
-        path.into()
+        let mut filename = path
+            .file_stem()
+            .expect("thumnbail path given has no filename")
+            .to_string();
+        filename.push_str("_t");
+        filename.push_str(size.to_string().as_str());
+        let ext = path.extension().unwrap_or(".jpg");
+        let mut res: Utf8PathBuf = path.into();
+        res.set_file_name(filename);
+        res.set_extension(ext);
+        res
     }
 
     /**

@@ -568,7 +568,7 @@ impl<'a> Bind<SqlStatement<'a>> for &'a Query {
 mod tests {
 
     use super::*;
-    use crate::database::{DatabaseConnection, DbInterface};
+    use crate::database::DatabaseConnection;
     use crate::test_file;
 
     #[test]
