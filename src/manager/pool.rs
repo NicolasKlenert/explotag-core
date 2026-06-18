@@ -21,13 +21,12 @@ impl ObjectWrapper {
 
     pub async fn interact<F, R>(&self, f: F) -> Result<R, PoolError>
     where
-        F: FnOnce(&mut DbInterface) -> R + Send + 'static,
+        F: FnOnce(DbInterface) -> R + Send + 'static,
         R: Send + 'static,
     {
         self.object
             .interact(|conn| {
-                // TODO: create database from conn
-                let database: &mut DbInterface = conn.into();
+                let database: DbInterface = conn.into();
                 f(database)
             })
             .await

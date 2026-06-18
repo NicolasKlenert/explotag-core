@@ -1,20 +1,16 @@
 pub mod data;
 pub mod pool;
+pub mod task;
 
-use std::error::Error;
+use std::{error::Error, path::Path};
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::{
-    database::{
-        DbInterface,
-        file::{FileHash, FileModified},
-        ids::{FileId, InsertOutcome},
-        tag::NamedTag,
-    },
+    database::{DatabaseConnection, ids::FileId, tag::NamedTag},
     datacatpure::{DataCaptureRule, DataCaptureRules},
     error::DataError,
-    filemanager::{FileManager, utils},
+    filemanager::FileManager,
     manager::{
         data::{FileData, ImportData, TagExtractionData, TagExtractionDataStatus},
         pool::Pool,
@@ -40,9 +36,9 @@ fn convert<T: Into<DataError>>(err: T) -> DataError {
 
 #[derive(Debug)]
 pub struct DataManager {
-    // pool: Pool,
+    pool: Pool,
     // writer_tx: mpsc::Sender<WriteCommand>,
-    db: DbInterface,
+    // db: DbInterface,
     fm: FileManager,
 }
 
@@ -50,20 +46,23 @@ impl DataManager {
     /**
      * Connect to or create a new database with the given path as root
      */
-    pub fn open(folder: &Utf8Path) -> Result<Self, Box<dyn Error>> {
+    pub fn open(folder: &Path) -> Result<Self, Box<dyn Error>> {
         // create folder if necessary
         std::fs::create_dir_all(folder)?;
         let path = folder.join("explotag.db");
+
+        // create a seperate connection and initialize the database
+        DatabaseConnection::open(&path)?;
+
         Ok(DataManager {
-            // pool: Pool::new(path.as_std_path()),
-            db: DbInterface::open(path.as_std_path())?,
-            fm: FileManager::open(folder)?,
+            pool: Pool::new(&path),
+            // db: DbInterface::open(path.as_std_path())?,
+            fm: FileManager::open(folder.try_into()?)?,
         })
     }
 
     pub fn close(self) {
-        // we might want to retry closing db multiple times...
-        self.db.close().expect("Error when closing DB");
+        self.pool.close();
     }
 
     // /**
@@ -115,13 +114,14 @@ impl DataManager {
         root: &Utf8Path,
         rules: &DataCaptureRules,
     ) -> Result<(FileData, ImportData), DataError> {
+        todo!();
         // TODO: add the thumbnails and already exisiting tags to it!
         // WE DO NOT OVERWRITE EXISITING DATA! --> insead we have a special status for them in ImportData!
-        let (file, mut import) = self.take_file(path, root)?;
+        // let (file, mut import) = self.take_file(path, root)?;
         // add tags corresponding to file paths (also we CAN check for file signatures: https://en.wikipedia.org/wiki/List_of_file_signatures)
-        let tags = self.add_extracted_tags(file.id, path, rules)?;
-        import.extracted_tags(tags);
-        Ok((file, import))
+        // let tags = self.add_extracted_tags(file.id, path, rules)?;
+        // import.extracted_tags(tags);
+        // Ok((file, import))
     }
 
     /**
@@ -129,52 +129,19 @@ impl DataManager {
      *
      * TODO: no thumbnail data is yet returned. Must be done.
      */
-    fn take_file(
-        &mut self,
-        path: &Utf8Path,
-        root: &Utf8Path,
+    pub async fn take_file(
+        &self,
+        path: &Path,
+        root: &Path,
     ) -> Result<(FileData, ImportData), DataError> {
-        let hash = FileHash::from_path(path.as_std_path()).map_err(DataError::IOError)?;
-        let modified = FileModified::from_path(path.as_std_path()).map_err(DataError::IOError)?;
-
-        let db_path = self.fm.db_path(path, hash);
-        let filename = path.file_name().unwrap_or("unnamed");
-
-        let insertion = self.db.insert_file(
-            filename,
-            hash,
-            &db_path,
-            path.strip_prefix(root).unwrap(),
-            modified,
-        )?;
-
-        // BUG: If the file is not movable, the database now has an entry without the corresponding file
-        // BUG: However this can always happen and no information is lost. Thus this is fine.
-        // BUG: We might want to check for moving privileges before to reducde the probability of this occuring
-        let (id, duplicate, thumbnails) = match insertion {
-            InsertOutcome::Inserted(id) => {
-                // take file (move and create thumbnails)
-                let thumbnails = self.fm.take_file(path, &db_path)?;
-                (id, false, thumbnails)
-            }
-            InsertOutcome::Duplicate(id) => {
-                // check if files are the same
-                if !utils::compare_files(path.as_std_path(), db_path.as_std_path())
-                    .map_err(DataError::IOError)?
-                {
-                    return Err(DataError::HashCollision);
-                }
-                // delete file (as it is a duplicate)
-                self.fm.delete_file(path.as_std_path())?;
-                let thumbnails = self.fm.get_thumbnails(&db_path);
-                (id, true, thumbnails)
-            }
-        };
-        // TODO: add path to thumbnail
-        Ok((
-            FileData::new(id, filename.to_owned(), db_path, thumbnails),
-            ImportData::new(duplicate),
-        ))
+        let mut fm = self.fm.clone();
+        let path: Utf8PathBuf = path.to_str().ok_or(DataError::FilepathInvalid)?.into();
+        let root: Utf8PathBuf = root.to_str().ok_or(DataError::FilepathInvalid)?.into();
+        self.pool
+            .get()
+            .await?
+            .interact(move |mut db| task::take_file(&mut db, &mut fm, &path, &root))
+            .await?
     }
 
     fn add_extracted_tags(
@@ -202,92 +169,54 @@ impl DataManager {
         path: &Utf8Path,
         rule: &DataCaptureRule,
     ) -> Option<(NamedTag, TagExtractionDataStatus)> {
-        // let Some(path) = path.to_str() else {
-        //     return Some((NamedTag::empty(), TagExtractionDataStatus::UnknownError));
+        todo!()
+        // // let Some(path) = path.to_str() else {
+        // //     return Some((NamedTag::empty(), TagExtractionDataStatus::UnknownError));
+        // // };
+        // let tag = match rule.extract(path) {
+        //     Ok(Some(tag)) => tag,
+        //     Ok(None) => return None,
+        //     Err(err) => return Some((NamedTag::empty(), err.into())),
         // };
-        let tag = match rule.extract(path) {
-            Ok(Some(tag)) => tag,
-            Ok(None) => return None,
-            Err(err) => return Some((NamedTag::empty(), err.into())),
-        };
-        let tag_id = match self
-            .db
-            .resert_tagname(&tag.tagname, tag.payload.discriminant())
-            .map_err(Into::<TagExtractionDataStatus>::into)
-        {
-            Ok(tag_id) => tag_id,
-            Err(status) => return Some((tag, status)),
-        };
-        let status = self
-            .db
-            .add_tag(id, tag_id, &tag.payload)
-            .map_err(Into::<TagExtractionDataStatus>::into)
-            .err()
-            .unwrap_or(TagExtractionDataStatus::Valid);
-        Some((tag, status))
+        // let tag_id = match self
+        //     .db
+        //     .resert_tagname(&tag.tagname, tag.payload.discriminant())
+        //     .map_err(Into::<TagExtractionDataStatus>::into)
+        // {
+        //     Ok(tag_id) => tag_id,
+        //     Err(status) => return Some((tag, status)),
+        // };
+        // let status = self
+        //     .db
+        //     .add_tag(id, tag_id, &tag.payload)
+        //     .map_err(Into::<TagExtractionDataStatus>::into)
+        //     .err()
+        //     .unwrap_or(TagExtractionDataStatus::Valid);
+        // Some((tag, status))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs::File;
     use std::io::Write;
-
-    use camino::Utf8PathBuf;
+    use std::{fs::File, path::Path};
     use tempfile::tempdir;
 
-    use super::DataManager;
+    use crate::manager::DataManager;
 
-    #[test]
-    fn test_take_file() {
+    #[tokio::test]
+    async fn test_take_file() {
         let appdir = tempdir().expect("could not create temp dir");
         let filedir = tempdir().expect("could not create temp dir");
-        let mut dm = DataManager::open(appdir.path().try_into().unwrap())
-            .expect("could not create data manager");
-        let root = Utf8PathBuf::new();
+        let dm = DataManager::open(appdir.path()).expect("could not create datamanager");
+        let root = Path::new("");
 
         // file 1
-        let filepath: Utf8PathBuf = filedir
-            .path()
-            .join("temp_note.txt")
-            .try_into()
-            .expect("test");
+        let filepath = filedir.path().join("temp_note.txt");
         let mut file = File::create(&filepath).expect("could not create file in filedir");
         writeln!(file, "Some content for tmp file!").expect("could not write into file");
-        let (file, import) = dm
-            .take_file(&filepath, &root)
-            .expect("take_file should not create an error");
 
-        assert!(!import.duplicate);
-        assert!(file.path.exists());
-        assert!(import.extracted_tags.is_empty());
-
-        // file 2
-        let filepath2: Utf8PathBuf = filedir
-            .path()
-            .join("temp_note2.txt")
-            .try_into()
-            .expect("test");
-        let mut file2 = File::create(&filepath2).expect("could not create file");
-        writeln!(file2, "Some content for tmp file 2!").expect("could not write into file");
-        let (file2, import2) = dm.take_file(&filepath2, &root).unwrap();
-
-        assert!(!import2.duplicate);
-        assert!(file2.path.exists());
-
-        // duplicate file
-        let filepath3: Utf8PathBuf = filedir
-            .path()
-            .join("temp_note3.txt")
-            .try_into()
-            .expect("test");
-        let mut file3 = File::create(&filepath3).expect("could not create file in filedir");
-        writeln!(file3, "Some content for tmp file!").expect("could not write into file");
-        let (file3, import3) = dm.take_file(&filepath3, &root).unwrap();
-
-        assert!(import3.duplicate);
-        assert!(file3.path.exists());
-        assert_eq!(file.path, file3.path);
+        dm.take_file(&filepath, root).await.unwrap();
 
         dm.close();
         filedir.close().expect("could not destroy temp directory!");

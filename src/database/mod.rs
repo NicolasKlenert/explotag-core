@@ -47,9 +47,7 @@ pub mod traits;
 // https://fitzgen.com/2026/06/01/structure-aware-fuzzing-experiment.html
 
 use std::{
-    borrow::Borrow,
     error::Error,
-    ops::Deref,
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -91,6 +89,7 @@ fn convert<T: Into<DataError>>(err: T) -> DataError {
 }
 
 /// Struct to simply create a database connection. Should be used for tests.
+#[derive(Debug)]
 pub struct DatabaseConnection {
     conn: Connection,
 }
@@ -137,6 +136,12 @@ pub struct DbInterface<'a> {
     conn: &'a mut Connection,
 }
 
+impl<'a> From<&'a mut rusqlite::Connection> for DbInterface<'a> {
+    fn from(conn: &'a mut rusqlite::Connection) -> Self {
+        Self { conn }
+    }
+}
+
 pub struct Transaction<'a> {
     tx: rusqlite::Transaction<'a>,
 }
@@ -148,12 +153,6 @@ impl<'a> Transaction<'a> {
 
     pub fn inner(&'a self) -> &'a rusqlite::Transaction<'a> {
         &self.tx
-    }
-}
-
-impl<'a> From<&'a mut Connection> for DbInterface<'a> {
-    fn from(conn: &'a mut Connection) -> Self {
-        DbInterface { conn }
     }
 }
 
