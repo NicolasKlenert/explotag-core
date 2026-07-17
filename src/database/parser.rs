@@ -93,10 +93,13 @@ impl Span {
     }
 }
 
+/// Severity of the ParseError. Warnings are errors which shows potential errors (like double negation).
+/// AbruptEnd are critical errors which happen at the end of the query. Critical errors results in parts of the query to not be processed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorSeverity {
-    Critical,
     Warning,
+    AbruptEnd,
+    Critical,
 }
 
 // TODO: Think about what a parse error should really show!
@@ -119,11 +122,20 @@ impl ParseError {
         }
     }
 
+    pub fn abrupt(location: Span, message: String) -> ParseError {
+        ParseError {
+            primary_location: location,
+            affected_area: location,
+            severity: ErrorSeverity::AbruptEnd,
+            message,
+        }
+    }
+
     pub fn warning(location: Span, message: String) -> ParseError {
         ParseError {
             primary_location: location,
             affected_area: location,
-            severity: ErrorSeverity::Critical,
+            severity: ErrorSeverity::Warning,
             message,
         }
     }

@@ -212,6 +212,14 @@ impl Query {
         self.errors.push(err);
     }
 
+    pub fn errors(&self) -> &[ParseError] {
+        &self.errors
+    }
+
+    pub fn tags(&self) -> &[QueryTagToken] {
+        &self.tags
+    }
+
     pub fn raw_sql(&self) -> String {
         let mut q = SqlStatement::new();
         self.bind(&mut q);

@@ -19,6 +19,8 @@ use super::{
 // PARSING: Such, each tag type should get a parse function with a relation enum and payload string...
 
 // TODO: sort tag is not yet parsed! (we might want to use a NamedTag first in parsing)
+
+/// Responsible to turn a sequence of tokens into a raw string query.
 pub struct QueryParser {
     tokens: TokenizedString,
     head: usize,
@@ -42,6 +44,37 @@ impl QueryParser {
         }
     }
 
+    /// return the next starting location of a component
+    fn next_component(&self) -> usize {
+        let mut counter = 0;
+        let mut bracket: usize = 0;
+        while let Some(token) = self.tokens.get(self.head + counter) {
+            match token {
+                Token::Ident(_) | Token::ExistNot | Token::And | Token::Or => {
+                    if bracket == 0 {
+                        break;
+                    }
+                }
+                // TODO: we should ignore brackets, as they do not concern us for the components
+                Token::BracketOpen => bracket += 1,
+                Token::BracketClose => bracket = bracket.saturating_sub(1),
+                _ => (),
+            }
+            counter += 1;
+        }
+
+        // if bracket > 0 {
+        //     self.query.push_err(ParseError::critical);
+        // }
+
+        // go back all not tokens as they belong to the next component
+        while let Some(Token::Not) = self.tokens.get(self.head + counter - 1) {
+            counter -= 1;
+        }
+
+        self.head + counter
+    }
+
     pub fn build(mut self) -> Query {
         while let Some(token) = self.tokens.get(self.head) {
             match token {
@@ -52,11 +85,13 @@ impl QueryParser {
                     // check for relation and payload
                     self.check_condition();
                     self.boolean_connection = false;
+                    self.head += 1;
                 }
                 Token::BracketOpen => {
                     self.check_boolean_connection();
                     self.bracket_count += 1;
-                    self.query.push(QueryTagToken::LeftParenthesis)
+                    self.query.push(QueryTagToken::LeftParenthesis);
+                    self.head += 1;
                 }
                 Token::BracketClose => {
                     if self.bracket_count == 0 {
@@ -67,43 +102,103 @@ impl QueryParser {
                         continue;
                     }
                     self.bracket_count += 1;
-                    self.query.push(QueryTagToken::RightParenthesis)
+                    self.query.push(QueryTagToken::RightParenthesis);
+                    self.head += 1;
                 }
                 Token::ExistNot | Token::Not => {
-                    self.check_boolean_connection();
-                    self.query.push(QueryTagToken::Not)
+                    self.parse_tag_negation();
                 }
                 Token::And => {
                     self.set_boolean_connection(QueryTagToken::ExplicitAnd);
+                    self.head += 1;
                 }
                 Token::Or => {
                     self.set_boolean_connection(QueryTagToken::Or);
+                    self.head += 1;
                 }
                 Token::Sort => todo!(),
                 _ => {
-                    // return Err(ParseError::NoTagForCondition)
+                    // TODO: we might want to add a more useful warning
+                    let next = self.next_component();
                     self.query.push_err(ParseError::critical(
-                        self.tokens.span(self.head),
-                        "Another token expected".into(),
+                        self.tokens.area(self.head, next - 1),
+                        "unexpected token".into(),
                     ));
+                    self.head = next;
                 }
             }
-            self.head += 1;
         }
         self.query
+    }
+
+    fn parse_tag_negation(&mut self) {
+        self.check_boolean_connection();
+
+        let mut counter = 0;
+        let mut negation = false;
+        while matches!(
+            self.tokens.get(self.head + counter),
+            Some(&Token::Not) | Some(&Token::ExistNot)
+        ) {
+            counter += 1;
+            negation = !negation;
+        }
+
+        if counter > 1 {
+            self.query.push_err(ParseError::warning(
+                self.tokens.area(self.head, self.head + counter),
+                "Multiple negations".into(),
+            ));
+        }
+
+        // check if target is valid
+        match self.tokens.get(self.head + counter) {
+            None => self.query.push_err(ParseError::abrupt(
+                self.tokens.span(self.head),
+                "Negation without target".into(),
+            )),
+            Some(&Token::BracketOpen) | Some(&Token::Ident(_)) => {
+                if negation {
+                    self.query.push(QueryTagToken::Not)
+                }
+            }
+            _ => self.query.push_err(ParseError::critical(
+                // affected location: could be self.head + counter
+                self.tokens.span(self.head),
+                "Negation without target".into(),
+            )),
+        }
+
+        self.head += counter;
     }
 
     fn check_condition(&mut self) {
         let mut counter = 1;
         let mut negation = false;
         // check for negation
-        if matches!(self.tokens.get(self.head + counter), Some(&Token::Not)) {
+        while matches!(self.tokens.get(self.head + counter), Some(&Token::Not)) {
             counter += 1;
-            negation = true;
+            negation = !negation;
         }
+
+        if counter > 2 {
+            self.query.push_err(ParseError::warning(
+                self.tokens.area(self.head + 1, self.head + counter - 1),
+                "Multiple negations".into(),
+            ));
+        }
+
         let Some(token) = self.tokens.get(self.head + counter) else {
+            if negation {
+                self.query.push_err(ParseError::abrupt(
+                    self.tokens.span(self.head + 1),
+                    "Negation without target".into(),
+                ));
+                self.head += counter;
+            }
             return;
         };
+
         // check if we have a binary or unary or no relation
         match token {
             Token::Equal
@@ -113,69 +208,101 @@ impl QueryParser {
             | Token::Greater
             | Token::GreaterOrEqual => self.check_unary_relation(counter, negation),
             Token::Between => self.check_binary_relation(counter, negation),
-            Token::Numerical(_) => panic!("Payload without relation!"),
+            Token::Payload(_) => {
+                self.query.push_err(ParseError::critical(
+                    self.tokens.span(self.head + counter),
+                    "Payload without relation!".into(),
+                ));
+                self.head += counter;
+            }
             _ => (),
         };
     }
 
     fn check_binary_relation(&mut self, counter: usize, negate: bool) {
         if self.head + counter + 3 >= self.tokens.number_of_tokens() {
-            panic!("Abrupt end of between")
-            // return Err(ParseError::InvalidPayload);
+            self.query.push_err(ParseError::abrupt(
+                self.tokens
+                    .area(self.head + counter, self.tokens.number_of_tokens()),
+                "Abrupt end. 3 tokens must follow after BETWEEN".into(),
+            ));
+            return;
         }
         if self
             .tokens
             .get(self.head + counter + 2)
             .expect("checked before")
-            != &Token::And
+            != &Token::BetweenAnd
         {
-            panic!("between without AND")
-            // return Err(ParseError::InvalidPayload);
+            self.query.push_err(ParseError::critical(
+                self.tokens
+                    .area(self.head + counter, self.head + counter + 2),
+                "BETWEEN without AND".into(),
+            ));
+            self.head += counter + 3;
+            return;
         }
 
         // copy the identifier
-        let ident = self
-            .query
-            .pop()
-            .expect("There should always be an identifier before relation");
+        let Some(QueryTagToken::StringTag(ident)) = self.query.pop() else {
+            unreachable!("always the case");
+            // self.query.push_err(ParseError::critical(
+            //     self.tokens.span(self.head + counter),
+            //     "No identifier found".into(),
+            // ));
+            // return;
+        };
 
-        let payload1 = self
+        let Some(payload1) = self
             .tokens
             .get(self.head + counter + 1)
             .expect("checked before")
-            .get_value()
-            .expect("invalid first payload")
-            .to_owned();
-        let payload2 = self
+            .get_payload()
+        else {
+            self.query.push_err(ParseError::critical(
+                self.tokens.span(self.head + counter + 1),
+                "invalid payload".into(),
+            ));
+            return;
+        };
+
+        let Some(payload2) = self
             .tokens
             .get(self.head + counter + 3)
             .expect("checked before")
-            .get_value()
-            .expect("invalid second payload")
-            .to_owned();
+            .get_payload()
+        else {
+            self.query.push_err(ParseError::critical(
+                self.tokens.span(self.head + counter + 3),
+                "invalid payload".into(),
+            ));
+            return;
+        };
         // we might want to check if it is an identifer!
         self.query.push(QueryTagToken::LeftParenthesis);
-        self.query.push(ident.clone());
+        self.query.push(QueryTagToken::StringTag(ident.clone()));
         self.query.push(QueryTagToken::Relation(
             Relation::GreaterOrEqual.negate_if(negate),
         ));
-        self.query.push(QueryTagToken::StringPayload(payload1));
+        self.query
+            .push(QueryTagToken::StringPayload(payload1.to_owned()));
         self.query.push(QueryTagToken::ExplicitAnd);
-        self.query.push(ident);
+        self.query.push(QueryTagToken::StringTag(ident));
         self.query.push(QueryTagToken::Relation(
             Relation::LessOrEqual.negate_if(negate),
         ));
-        self.query.push(QueryTagToken::StringPayload(payload2));
+        self.query
+            .push(QueryTagToken::StringPayload(payload2.to_owned()));
         self.query.push(QueryTagToken::RightParenthesis);
         self.head += counter + 3;
     }
 
-    fn check_unary_relation(&mut self, mut counter: usize, negate: bool) {
+    fn check_unary_relation(&mut self, counter: usize, negate: bool) {
         let relation = QueryTagToken::Relation(
             match self
                 .tokens
                 .get(self.head + counter)
-                .expect("should be checked before")
+                .expect("checked before")
             {
                 Token::Equal => Relation::Equal,
                 Token::NotEqual => Relation::NotEqual,
@@ -187,16 +314,30 @@ impl QueryParser {
             }
             .negate_if(negate),
         );
-        counter += 1;
-        let payload = match self.tokens.get(self.head + counter) {
-            Some(Token::Ident(str)) | Some(Token::Numerical(str)) => {
-                QueryTagToken::StringPayload(str.to_string())
+        self.head += counter + 1;
+        let payload = match self.tokens.get(self.head) {
+            Some(Token::Payload(str)) => QueryTagToken::StringPayload(str.to_string()),
+            None => {
+                self.query.push_err(ParseError::abrupt(
+                    self.tokens.span(self.head - 1),
+                    "No payload after relation".into(),
+                ));
+                // remove identifier
+                self.query.pop();
+                return;
             }
-            _ => panic!("No Payload, but relation found!"),
+            _ => {
+                self.query.push_err(ParseError::critical(
+                    self.tokens.span(self.head - 1),
+                    "No payload after relation".into(),
+                ));
+                // remove identifier
+                self.query.pop();
+                return;
+            }
         };
         self.query.push(relation);
         self.query.push(payload);
-        self.head += counter;
     }
 
     fn check_boolean_connection(&mut self) {
@@ -221,6 +362,8 @@ impl QueryParser {
 
 #[cfg(test)]
 mod tests {
+    use crate::database::parser::ErrorSeverity;
+
     use super::*;
 
     #[test]
@@ -230,6 +373,18 @@ mod tests {
         let expected = vec![
             QueryTagToken::StringTag("score".to_string()),
             QueryTagToken::Relation(Relation::Equal),
+            QueryTagToken::StringPayload("500".to_string()),
+        ];
+        assert_eq!(result, Query::with_tokens(expected));
+    }
+
+    #[test]
+    fn parse_relation_negation() {
+        let input = "score != 500";
+        let result = QueryParser::parse(input);
+        let expected = vec![
+            QueryTagToken::StringTag("score".to_string()),
+            QueryTagToken::Relation(Relation::NotEqual),
             QueryTagToken::StringPayload("500".to_string()),
         ];
         assert_eq!(result, Query::with_tokens(expected));
@@ -292,5 +447,96 @@ mod tests {
         assert_eq!(result, Query::with_tokens(expected));
     }
 
+    #[test]
+    fn relation_without_ident() {
+        let input = "=500";
+        let result = QueryParser::parse(input);
+        assert_eq!(result.tags().len(), 0);
+        assert_eq!(result.errors().len(), 1);
+        assert_eq!(result.errors()[0].severity, ErrorSeverity::Critical);
+    }
+
+    #[test]
+    fn relation_without_payload() {
+        let input: &str = "score=";
+        let result = QueryParser::parse(input);
+        assert_eq!(result.tags().len(), 0);
+        assert_eq!(result.errors().len(), 1);
+        assert_eq!(result.errors()[0].severity, ErrorSeverity::AbruptEnd);
+    }
+
+    #[test]
+    fn missing_relation() {
+        let input = "score 500";
+        let result = QueryParser::parse(input);
+        let expected = vec![QueryTagToken::StringTag("score".to_string())];
+        assert_eq!(result.tags(), expected);
+        assert_eq!(result.errors().len(), 1);
+        assert_eq!(result.errors()[0].severity, ErrorSeverity::Critical);
+    }
+
+    #[test]
+    fn double_tag_negation() {
+        let input = "!!score";
+        let result = QueryParser::parse(input);
+        let expected = vec![QueryTagToken::StringTag("score".to_string())];
+        assert_eq!(result.tags(), expected);
+        assert_eq!(result.errors().len(), 1);
+        assert_eq!(result.errors()[0].severity, ErrorSeverity::Warning);
+    }
+
+    #[test]
+    fn double_relation_negation() {
+        let input = "score !!<> 500";
+        let result = QueryParser::parse(input);
+        let expected = vec![
+            QueryTagToken::StringTag("score".to_string()),
+            QueryTagToken::Relation(Relation::NotEqual),
+            QueryTagToken::StringPayload("500".to_string()),
+        ];
+        assert_eq!(result.tags(), expected);
+        assert_eq!(result.errors().len(), 1);
+        assert_eq!(result.errors()[0].severity, ErrorSeverity::Warning);
+    }
+
+    #[test]
+    fn relation_at_end() {
+        let input = "score !";
+        let result = QueryParser::parse(input);
+        let expected = vec![QueryTagToken::StringTag("score".to_string())];
+        assert_eq!(result.tags(), expected);
+        assert_eq!(result.errors().len(), 1);
+        assert_eq!(result.errors()[0].severity, ErrorSeverity::AbruptEnd);
+    }
+
+    #[test]
+    fn only_negation() {
+        let input = "!";
+        let result = QueryParser::parse(input);
+        let expected = vec![];
+        assert_eq!(result.tags(), expected);
+        assert_eq!(result.errors().len(), 1);
+        assert_eq!(result.errors()[0].severity, ErrorSeverity::AbruptEnd);
+    }
+
+    #[test]
+    fn negation_with_wrong_target() {
+        let input = "!500";
+        let result = QueryParser::parse(input);
+        let expected = vec![];
+        assert_eq!(result.tags(), expected);
+        assert_eq!(result.errors().len(), 2);
+        assert_eq!(result.errors()[0].severity, ErrorSeverity::Critical);
+        assert_eq!(result.errors()[1].severity, ErrorSeverity::Critical);
+    }
+
+    // TODO: in general warnings of shorter ways: NOT <= is the same as >.
+
+    // TODO: wrong parenthesis
+    // TODO: negation at the end (without target)
+
     // TODO: add tests for parenthesis
+    // TODO: add test for errors
+
+    // TODO: fuzzing!
 }

@@ -37,6 +37,14 @@ pub struct TokenizedString {
 }
 
 impl TokenizedString {
+    pub fn len(&self) -> usize {
+        self.tokens.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tokens.is_empty()
+    }
+
     pub fn get(&self, index: usize) -> Option<&Token> {
         self.tokens.get(index)
     }
@@ -64,8 +72,8 @@ impl TokenizedString {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Token {
     Ident(String), // still contains the escaped characters, must still be removed (\ and ")
-    Numerical(String),
-    Colon,
+    Payload(String),
+    // Colon,
     BracketOpen,
     BracketClose,
     ExistNot, // not which is only allowed before a tag
@@ -79,15 +87,34 @@ pub enum Token {
     Greater,
     GreaterOrEqual,
     Between,
+    BetweenAnd, // an literal AND after a BETWEEN and a payload
     Sort,
     // SortAsc(&'a str),  // sort with the specified tag (sort:score OR sort<score) -> we allow Token::Sort, Token::Colon, Token::Ident
     // SortDesc(&'a str), // sort>score BUT what if we want to sort for muliple values?
 }
 
 impl Token {
-    pub fn get_value(&self) -> Option<&str> {
+    pub fn is_relation(&self) -> bool {
+        matches!(
+            self,
+            Token::Equal
+                | Token::NotEqual
+                | Token::Less
+                | Token::LessOrEqual
+                | Token::Greater
+                | Token::GreaterOrEqual
+                | Token::Between
+                | Token::BetweenAnd
+        )
+    }
+
+    pub fn is_payload(&self) -> bool {
+        matches!(self, Token::Payload(_))
+    }
+
+    pub fn get_payload(&self) -> Option<&str> {
         match self {
-            Token::Ident(str) | Token::Numerical(str) => Some(str),
+            Token::Payload(str) => Some(str),
             _ => None,
         }
     }
@@ -97,8 +124,10 @@ impl Display for Token {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Token::Ident(smart_string) => write!(f, "\"{}\"", smart_string),
-            Token::Numerical(smart_string) => write!(f, "{}", smart_string),
-            Token::Colon => write!(f, ":"),
+            Token::Payload(smart_string) => write!(f, "\"{}\"", smart_string),
+            // Token::Numerical(smart_string) => write!(f, "{}", smart_string),
+            // Token::StringPayload(smart_string) => write!(f, "{}", smart_string),
+            // Token::Colon => write!(f, ":"),
             Token::BracketOpen => write!(f, "("),
             Token::BracketClose => write!(f, ")"),
             Token::ExistNot => write!(f, "-"),
@@ -112,6 +141,7 @@ impl Display for Token {
             Token::Greater => write!(f, ">"),
             Token::GreaterOrEqual => write!(f, ">="),
             Token::Between => write!(f, "BETWEEN"),
+            Token::BetweenAnd => write!(f, "AND"),
             Token::Sort => write!(f, "SORT"),
         }
     }
@@ -123,7 +153,7 @@ impl Lexer {
         let mut ranges = Vec::new();
 
         let mut seeker = AsciiTokenizer::new(&text);
-        while let Some((token, span)) = Self::next_token(&mut seeker) {
+        while let Some((token, span)) = Self::next_token(&mut seeker, &tokens) {
             tokens.push(token);
             ranges.push(span);
         }
@@ -139,7 +169,7 @@ impl Lexer {
         let mut tokens = Vec::new();
 
         let mut seeker = AsciiTokenizer::new(text);
-        while let Some((token, _)) = Self::next_token(&mut seeker) {
+        while let Some((token, _)) = Self::next_token(&mut seeker, &tokens) {
             tokens.push(token);
         }
 
@@ -150,11 +180,8 @@ impl Lexer {
      *  Get the next Token.
      *
      *  At the end, all chars creating the token should be traversed and the current head of the reader should be the NEXT token.
-     *
-     *  Chars in the first match statement are not allowed for identifiers as the first char in the word!
-     *  The method Lexer::ident_chars shows which chars are allowed in the middle of the identifier!
      */
-    fn next_token(seeker: &mut AsciiTokenizer) -> Option<(Token, Span)> {
+    fn next_token(seeker: &mut AsciiTokenizer, prev: &[Token]) -> Option<(Token, Span)> {
         // trim whitespace
         seeker.while_whitespace();
 
@@ -170,7 +197,7 @@ impl Lexer {
                 | Ascii::Digit7
                 | Ascii::Digit8
                 | Ascii::Digit9 => Self::read_numerical(seeker),
-                Ascii::Colon => Self::advance(seeker, Token::Colon, 1),
+                // Ascii::Colon => Self::advance(seeker, Token::Colon, 1),
                 Ascii::LeftParenthesis => Self::advance(seeker, Token::BracketOpen, 1),
                 Ascii::RightParenthesis => Self::advance(seeker, Token::BracketClose, 1),
                 Ascii::HyphenMinus => {
@@ -219,8 +246,10 @@ impl Lexer {
                         )
                     }
                 }
-                Ascii::QuotationMark => Self::read_quoted(seeker),
-                _ => Self::read_literal(seeker),
+                Ascii::QuotationMark => {
+                    Self::read_quoted(seeker, prev.last().is_some_and(|token| token.is_relation()))
+                }
+                _ => Self::read_literal(seeker, prev),
             },
         )
     }
@@ -236,17 +265,21 @@ impl Lexer {
 
     fn read_numerical(seeker: &mut AsciiTokenizer) -> (Token, Span) {
         let num = seeker.while_ascii_numeric();
-        (Token::Numerical(num.0.into()), num.1)
+        (Token::Payload(num.0.into()), num.1)
     }
 
-    fn read_quoted(seeker: &mut AsciiTokenizer) -> (Token, Span) {
+    fn read_quoted(seeker: &mut AsciiTokenizer, after_relation: bool) -> (Token, Span) {
         // remove quoation mark
         seeker.next_ascii();
         // find next quotation mark
         let quoted = seeker.until_ascii(Ascii::QuotationMark);
         seeker.next_ascii();
         // TODO: transfer quoted to the string we want
-        (Token::Ident(quoted.0.into()), quoted.1)
+        if after_relation {
+            (Token::Payload(quoted.0.into()), quoted.1)
+        } else {
+            (Token::Ident(quoted.0.into()), quoted.1)
+        }
 
         // let mut inquote = false;
         // while let Some(c) = seeker.current_ascii() {
@@ -264,7 +297,7 @@ impl Lexer {
     // TODO: Quotation Marks MUST be at the start and end, not inbetween (maybe we allow for components (e.g. word:"quoted"))
     // IF quoations marks are done, we must act on the escaped string
     // Otherwise take is "literal" -> ends with whitespace
-    fn read_literal(seeker: &mut AsciiTokenizer) -> (Token, Span) {
+    fn read_literal(seeker: &mut AsciiTokenizer, prev: &[Token]) -> (Token, Span) {
         const BREAKPOINTS: [Ascii; 7] = [
             Ascii::ExclamationMark,
             Ascii::Ampersand,
@@ -277,16 +310,26 @@ impl Lexer {
 
         // TODO: do not only check for BREAKPOINTS but also whitespace (char) in general?
         let literal = seeker.until_ascii_in(&BREAKPOINTS);
-        (Lexer::keyword(literal.0), literal.1)
+        (Lexer::keyword(literal.0, prev), literal.1)
     }
 
     /**
      * Check if the string is a reserved keyword.
      */
-    fn keyword(ident: &str) -> Token {
+    fn keyword(ident: &str, prev: &[Token]) -> Token {
+        // we could add another transformation step which uses position-based information, so we do not need prev here.
+
         // hand written switch statement (trie) is best, but for now just check all keywords one after another
         if ident.eq_ignore_ascii_case("AND") {
-            Token::And
+            if prev.len() > 1
+                && prev
+                    .get(prev.len() - 2)
+                    .is_some_and(|t| t == &Token::Between)
+            {
+                Token::BetweenAnd
+            } else {
+                Token::And
+            }
         } else if ident.eq_ignore_ascii_case("OR") {
             Token::Or
         } else if ident.eq_ignore_ascii_case("NOT") {
@@ -295,6 +338,8 @@ impl Lexer {
             Token::Between
         } else if ident.eq_ignore_ascii_case("SORT") {
             Token::Sort
+        } else if prev.last().is_some_and(|t| t.is_relation()) {
+            Token::Payload(ident.into())
         } else {
             Token::Ident(ident.into())
         }
@@ -342,7 +387,7 @@ mod tests {
         let tokens = vec![
             Token::Ident("score".into()),
             Token::Equal,
-            Token::Numerical("500".into()),
+            Token::Payload("500".into()),
             Token::And,
             Token::Ident("author:me".into()),
             Token::And,
@@ -367,7 +412,7 @@ mod tests {
     fn numerical() {
         let input = "-10.5_2:3";
         let result = Lexer::parse(input.into());
-        let tokens = vec![Token::Numerical("-10.5_2:3".into())];
+        let tokens = vec![Token::Payload("-10.5_2:3".into())];
         let ranges = vec![Span::new(0, input.len())];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
@@ -380,7 +425,7 @@ mod tests {
         let tokens = vec![
             Token::Ident("a".into()),
             Token::NotEqual,
-            Token::Ident("b".into()),
+            Token::Payload("b".into()),
         ];
         let ranges = vec![find(input, "a"), find(input, "!="), find(input, "b")];
         assert_eq!(result.tokens, tokens);
@@ -394,9 +439,9 @@ mod tests {
         let tokens = vec![
             Token::Ident("value".into()),
             Token::Between,
-            Token::Numerical("1".into()),
-            Token::And,
-            Token::Numerical("5".into()),
+            Token::Payload("1".into()),
+            Token::BetweenAnd,
+            Token::Payload("5".into()),
         ];
         let ranges = vec![
             find(input, "value"),
@@ -426,11 +471,11 @@ mod tests {
         let tokens = vec![
             Token::Ident("x".into()),
             Token::LessOrEqual,
-            Token::Numerical("1000".into()),
+            Token::Payload("1000".into()),
             Token::Or,
             Token::Ident("y".into()),
             Token::GreaterOrEqual,
-            Token::Numerical("2000".into()),
+            Token::Payload("2000".into()),
         ];
         let ranges = vec![
             find(input, "x"),
@@ -449,7 +494,7 @@ mod tests {
     fn invalid_numerical_token() {
         let input = "--123";
         let result = Lexer::parse(input.into());
-        let tokens = vec![Token::ExistNot, Token::Numerical("-123".into())];
+        let tokens = vec![Token::ExistNot, Token::Payload("-123".into())];
         let ranges = vec![find(input, "-"), find(input, "-123")];
         assert_eq!(result.tokens, tokens);
         assert_eq!(result.ranges, ranges);
