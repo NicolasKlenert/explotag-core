@@ -131,16 +131,16 @@ impl DataManager {
      */
     pub async fn take_file(
         &self,
-        path: &Path,
-        root: &Path,
+        from: &Path,
+        to: &Path,
     ) -> Result<(FileData, ImportData), DataError> {
         let mut fm = self.fm.clone();
-        let path: Utf8PathBuf = path.to_str().ok_or(DataError::FilepathInvalid)?.into();
-        let root: Utf8PathBuf = root.to_str().ok_or(DataError::FilepathInvalid)?.into();
+        let from: Utf8PathBuf = from.to_str().ok_or(DataError::FilepathInvalid)?.into();
+        let to: Utf8PathBuf = to.to_str().ok_or(DataError::FilepathInvalid)?.into();
         self.pool
             .get()
             .await?
-            .interact(move |mut db| task::take_file(&mut db, &mut fm, &path, &root))
+            .interact(move |mut db| task::take_file(&mut db, &mut fm, &from, &to))
             .await?
     }
 
@@ -209,14 +209,14 @@ mod tests {
         let appdir = tempdir().expect("could not create temp dir");
         let filedir = tempdir().expect("could not create temp dir");
         let dm = DataManager::open(appdir.path()).expect("could not create datamanager");
-        let root = Path::new("");
+        let dest = Path::new("");
 
         // file 1
         let filepath = filedir.path().join("temp_note.txt");
         let mut file = File::create(&filepath).expect("could not create file in filedir");
         writeln!(file, "Some content for tmp file!").expect("could not write into file");
 
-        dm.take_file(&filepath, root).await.unwrap();
+        dm.take_file(&filepath, dest).await.unwrap();
 
         dm.close();
         filedir.close().expect("could not destroy temp directory!");

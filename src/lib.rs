@@ -6,6 +6,7 @@ pub mod datacatpure;
 pub mod error;
 pub mod extensions;
 pub mod filemanager;
+pub mod filetree;
 mod list;
 pub mod manager;
 pub mod mounts;

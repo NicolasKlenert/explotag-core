@@ -32,6 +32,7 @@ camino = { version = "1.2", features = ["serde1"] }                  # Utf8-Path
 tokio = { version = "1", features = ["rt", "net", "macros"] }
 deadpool-sqlite = "0.13"                                             # Database connection pool
 explotag_macros = { path = "../explotag_macros", version = "0.1.0" }
+nonmax = "0.5.5"                                                     # performanc improvement
 
 [dev-dependencies]
 tempfile = "3.17" # create temp file and directories

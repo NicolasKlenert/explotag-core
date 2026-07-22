@@ -14,19 +14,16 @@ use crate::{
 pub fn take_file(
     db: &mut DbInterface,
     fm: &mut FileManager,
-    path: &Utf8Path,
-    root: &Utf8Path,
+    from: &Utf8Path,
+    to: &Utf8Path,
 ) -> Result<(FileData, ImportData), DataError> {
-    let hash = FileHash::from_path(path.as_std_path()).map_err(DataError::IOError)?;
-    let modified = FileModified::from_path(path.as_std_path()).map_err(DataError::IOError)?;
+    let hash = FileHash::from_path(from.as_std_path()).map_err(DataError::IOError)?;
+    let modified = FileModified::from_path(from.as_std_path()).map_err(DataError::IOError)?;
 
-    let db_path = fm.db_path(path, hash);
-    let filename = path.file_name().unwrap_or("unnamed");
+    let db_path = fm.db_path(from, hash);
+    let filename = from.file_name().unwrap_or("unnamed");
 
-    let insertion = db.insert_file(
-        filename, hash, &db_path, path, //path.strip_prefix(root).unwrap()
-        modified,
-    )?;
+    let insertion = db.insert_file(filename, hash, &db_path, to, modified)?;
 
     // BUG: If the file is not movable, the database now has an entry without the corresponding file
     // BUG: However this can always happen and no information is lost. Thus this is fine.
@@ -34,18 +31,18 @@ pub fn take_file(
     let (id, duplicate, thumbnails) = match insertion {
         InsertOutcome::Inserted(id) => {
             // take file (move and create thumbnails)
-            let thumbnails = fm.take_file(path, &db_path)?;
+            let thumbnails = fm.take_file(from, &db_path)?;
             (id, false, thumbnails)
         }
         InsertOutcome::Duplicate(id) => {
             // check if files are the same
-            if !utils::compare_files(path.as_std_path(), db_path.as_std_path())
+            if !utils::compare_files(from.as_std_path(), db_path.as_std_path())
                 .map_err(DataError::IOError)?
             {
                 return Err(DataError::HashCollision);
             }
             // delete file (as it is a duplicate)
-            fm.delete_file(path.as_std_path())?;
+            fm.delete_file(from.as_std_path())?;
             let thumbnails = fm.get_thumbnails(&db_path);
             (id, true, thumbnails)
         }
@@ -75,7 +72,7 @@ mod tests {
         let mut conn = DatabaseConnection::dummy().unwrap();
         let mut db = conn.interface();
         let mut fm = FileManager::open(appdir.path().try_into().unwrap()).unwrap();
-        let root = Utf8PathBuf::new();
+        let dest = Utf8PathBuf::new();
 
         // file 1
         let filepath: Utf8PathBuf = filedir
@@ -85,7 +82,7 @@ mod tests {
             .expect("test");
         let mut file = File::create(&filepath).expect("could not create file in filedir");
         writeln!(file, "Some content for tmp file!").expect("could not write into file");
-        let (file, import) = super::take_file(&mut db, &mut fm, &filepath, &root)
+        let (file, import) = super::take_file(&mut db, &mut fm, &filepath, &dest)
             .expect("take_file should not create an error");
 
         assert!(!import.duplicate);
@@ -100,7 +97,7 @@ mod tests {
             .expect("test");
         let mut file2 = File::create(&filepath2).expect("could not create file");
         writeln!(file2, "Some content for tmp file 2!").expect("could not write into file");
-        let (file2, import2) = super::take_file(&mut db, &mut fm, &filepath2, &root).unwrap();
+        let (file2, import2) = super::take_file(&mut db, &mut fm, &filepath2, &dest).unwrap();
 
         assert!(!import2.duplicate);
         assert!(file2.path.exists());
@@ -113,7 +110,7 @@ mod tests {
             .expect("test");
         let mut file3 = File::create(&filepath3).expect("could not create file in filedir");
         writeln!(file3, "Some content for tmp file!").expect("could not write into file");
-        let (file3, import3) = super::take_file(&mut db, &mut fm, &filepath3, &root).unwrap();
+        let (file3, import3) = super::take_file(&mut db, &mut fm, &filepath3, &dest).unwrap();
 
         assert!(import3.duplicate);
         assert!(file3.path.exists());

@@ -20,6 +20,13 @@ use super::{
 
 // TODO: sort tag is not yet parsed! (we might want to use a NamedTag first in parsing)
 
+// COMPONENTS:
+// In general we have components: (negated) tags (with (negated) relation and payload)
+// AND, OR, and brackets only appear OUTSIDE of these components.
+// How do we define a component: Basically everthing which is NOT something outside should be a component first.
+// SO: a component can be checked by iteration (identifier (+ relation and payload)).
+// => instead of token by token, we go from component to component
+
 /// Responsible to turn a sequence of tokens into a raw string query.
 pub struct QueryParser {
     tokens: TokenizedString,
@@ -44,8 +51,41 @@ impl QueryParser {
         }
     }
 
+    fn parse_component(&mut self) {
+        // PROBLEM: after negation a bracketOpen could happen --> the component is without negation. So negation is retroactive.
+        // SOLUTION: Use RPN (reverse polish notation) already directly after lexer! This solves a lot of problems. But this might take a rewrite.
+        // SOLUTION: try RPN out, but keep in mind that the span information must also be there.
+        // SOLUTION: what is the best idea to keep track of span?
+        // SOLUTION: how can I then find next_component_start? --> unecessary, as we parse component after component.
+
+        self.check_boolean_connection();
+        self.check_tag_negation();
+        // parse ident (there must be one)
+    }
+
+    fn check_tag_negation(&mut self) {
+        let mut counter = 0;
+        let mut negation = false;
+        while matches!(
+            self.tokens.get(self.head + counter),
+            Some(&Token::Not) | Some(&Token::ExistNot)
+        ) {
+            counter += 1;
+            negation = !negation;
+        }
+
+        if counter > 1 {
+            self.query.push_err(ParseError::warning(
+                self.tokens.area(self.head, self.head + counter),
+                "Multiple negations".into(),
+            ));
+        }
+
+        self.head += counter;
+    }
+
     /// return the next starting location of a component
-    fn next_component(&self) -> usize {
+    fn next_component_start(&self) -> usize {
         let mut counter = 0;
         let mut bracket: usize = 0;
         while let Some(token) = self.tokens.get(self.head + counter) {
@@ -119,7 +159,7 @@ impl QueryParser {
                 Token::Sort => todo!(),
                 _ => {
                     // TODO: we might want to add a more useful warning
-                    let next = self.next_component();
+                    let next = self.next_component_start();
                     self.query.push_err(ParseError::critical(
                         self.tokens.area(self.head, next - 1),
                         "unexpected token".into(),
@@ -533,7 +573,6 @@ mod tests {
     // TODO: in general warnings of shorter ways: NOT <= is the same as >.
 
     // TODO: wrong parenthesis
-    // TODO: negation at the end (without target)
 
     // TODO: add tests for parenthesis
     // TODO: add test for errors

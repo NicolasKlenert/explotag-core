@@ -93,6 +93,84 @@ pub enum Token {
     // SortDesc(&'a str), // sort>score BUT what if we want to sort for muliple values?
 }
 
+// Raw tokens directly from the lexer
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RawToken {
+    BracketOpen,
+    BracketClose,
+    ExistNot,
+    Not,
+    And,
+    Or,
+    Equal,
+    NotEqual,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+    Between,
+    // ----- Different to PosToken ---------
+    Raw(String),
+}
+
+// Token with positional information.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PosToken {
+    BracketOpen,
+    BracketClose,
+    ExistNot, // not which is only allowed before a tag
+    Not,
+    And,
+    Or,
+    Equal,
+    NotEqual,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+    Between,
+    // ----- Different to RawToken ---------
+    BetweenAnd,
+    // Identifier without relation
+    ExistIdent(String),
+    // Identifier with relation
+    CondIdent(String),
+    // Payload
+    Payload(String),
+    // Placed if not clear what kind of PosToken (the corresponding query component is ignored)
+    Error,
+}
+
+// RPN with no paranthesis and where an implicit AND was added everywhere where it's necessary (low precedence)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RPNToken {
+    Not,
+    And, // Implicit AND was added when creating RPN Token.
+    Or,
+    Equal,
+    NotEqual,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+    Between,
+    // Identifier without relation
+    ExistIdent(String),
+    // Identifier with relation
+    CondIdent(String),
+    // Payload
+    Payload(String),
+}
+
+// TODO: 1) Create RawTokens with Span
+// TODO: 2) Create PosToken with error messages (missing other token) --> special error token for that
+// TODO: 3) Use RPN for PosToken (error message for brackets, easy way of identifying the components to ignore)
+// TODO: 4) Boolean connection? --> while RPN -> when no merge operator was added before a component (exception first one), add implicit and
+// TODO: 5) After RPN: replace between with <= and >=.
+// TODO: 6) resolve payload strings and identifier (maybe earlier?)
+// TODO: 7) from RPN to infix notation again (add brackets)
+// TODO: 8) now its sqlable
+
 impl Token {
     pub fn is_relation(&self) -> bool {
         matches!(
@@ -187,16 +265,16 @@ impl Lexer {
 
         Some(
             match Ascii::from_u8(seeker.peek_start_byte()?).unwrap_or(Ascii::Substitute) {
-                Ascii::Digit0
-                | Ascii::Digit1
-                | Ascii::Digit2
-                | Ascii::Digit3
-                | Ascii::Digit4
-                | Ascii::Digit5
-                | Ascii::Digit6
-                | Ascii::Digit7
-                | Ascii::Digit8
-                | Ascii::Digit9 => Self::read_numerical(seeker),
+                // Ascii::Digit0
+                // | Ascii::Digit1
+                // | Ascii::Digit2
+                // | Ascii::Digit3
+                // | Ascii::Digit4
+                // | Ascii::Digit5
+                // | Ascii::Digit6
+                // | Ascii::Digit7
+                // | Ascii::Digit8
+                // | Ascii::Digit9 => Self::read_numerical(seeker),
                 // Ascii::Colon => Self::advance(seeker, Token::Colon, 1),
                 Ascii::LeftParenthesis => Self::advance(seeker, Token::BracketOpen, 1),
                 Ascii::RightParenthesis => Self::advance(seeker, Token::BracketClose, 1),
